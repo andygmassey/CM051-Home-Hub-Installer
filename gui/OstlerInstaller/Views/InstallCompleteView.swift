@@ -794,6 +794,12 @@ struct InstallCompleteView: View {
                 for: "pair_iphone.fetch_unreadable",
                 fills: ["reason": reason]
             )
+        case .ownerSecretUnavailable(let reason):
+            // CB137: the mint was not sent because the owner secret is unreadable.
+            return ViewCopy.shared.string(
+                for: "pair_iphone.fetch_unreadable",
+                fills: ["reason": reason]
+            )
         }
     }
 
