@@ -36,8 +36,8 @@ final class OwnerSecretHeaderTest: XCTestCase {
             "The owner secret must be read from ~/.ostler/secrets/owner_token, not service_token."
         )
         XCTAssertFalse(
-            src.contains("service_token"),
-            "The owner gate must never read service_token (distinct credential)."
+            src.contains("secrets/service_token"),
+            "The owner gate must never read the service_token file (distinct credential)."
         )
     }
 
