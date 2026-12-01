@@ -201,3 +201,6 @@ regression_of	meeting_brief_text_is_grounded	v1.0.131
 regression_of	ostler_launchd_jobs_loaded_and_exit_clean	v1.0.132
 regression_of	people_seed_and_retrieval	v1.0.132
 regression_of	reply_debt_is_answered	v1.0.134
+regression_of	acceptance_gate_v1013	v1.0.134
+regression_of	hub_screens_customer_read	v1.0.106
+regression_of	hub_screens_render_for_a_customer	v1.0.120
