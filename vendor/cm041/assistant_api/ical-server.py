@@ -10687,14 +10687,18 @@ def _timeline_from_graph(past_days=730, limit=200, start=None, end=None,
             '(GROUP_CONCAT(DISTINCT ?name; SEPARATOR="|") AS ?attendees)'
             + level_select + '\n'
             'WHERE {{\n'
-            '  ?m a pwg:Meeting ; pwg:meetingDate ?date .\n'
+            '  {{\n'
+            '    SELECT ?m ?date WHERE {{\n'
+            '      ?m a pwg:Meeting ; pwg:meetingDate ?date .\n'
+            '      FILTER(?date >= "{cutoff}"){start_f}{end_f}\n'
+            '    }} ORDER BY {order}(?date) LIMIT {limit}\n'
+            '  }}\n'
             '  OPTIONAL {{ ?m pwg:meetingAttendee ?p . ?p pwg:displayName ?name }}\n'
             '  OPTIONAL {{ ?m pwg:meetingSummary ?summary }}\n'
             '  OPTIONAL {{ ?m pwg:meetingLocation ?location }}\n'
             '  OPTIONAL {{ ?m pwg:meetingAllDay ?allDay }}\n'
             + level_where +
-            '  FILTER(?date >= "{cutoff}"){start_f}{end_f}\n'
-            '}} GROUP BY ?m ?date ORDER BY {order}(?date) LIMIT {limit}').format(
+            '}} GROUP BY ?m ?date ORDER BY {order}(?date)').format(
                 ns=PWG_NS, cutoff=cutoff, limit=max(1, limit),
                 # Window bounds (#106c). `start` is EXCLUSIVE (the newest day
                 # the client already holds), `end` is EXCLUSIVE (the oldest).

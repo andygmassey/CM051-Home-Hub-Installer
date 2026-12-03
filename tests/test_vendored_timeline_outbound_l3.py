@@ -254,5 +254,82 @@ class TimelineOutboundL3(unittest.TestCase):
                          {"l3chat", "untagged"})
 
 
+def _paged_engine():
+    from rdflib import Dataset, Literal, URIRef
+
+    ds = Dataset(default_union=False)
+    g = getattr(ds, "default_graph", None) or ds.default_context
+    days = [(datetime.now(timezone.utc) - timedelta(days=n)).strftime("%Y-%m-%d")
+            for n in range(5, 10)]
+    for i, day in enumerate(days):
+        m = URIRef("urn:synth:paged-meeting:%d" % i)
+        p = URIRef("urn:synth:paged-person:%d" % i)
+        g.add((m, URIRef(RDF_TYPE), URIRef(PWG + "Meeting")))
+        g.add((m, URIRef(PWG + "meetingDate"), Literal(day + "T09:00:00")))
+        g.add((m, URIRef(PWG + "meetingSummary"), Literal("Paged meeting %d" % i)))
+        g.add((m, URIRef(PWG + "privacyLevel"), Literal("L1")))
+        g.add((m, URIRef(PWG + "meetingAttendee"), p))
+        g.add((p, URIRef(PWG + "displayName"), Literal("Person %d" % i)))
+        g.add((p, URIRef(PWG + "privacyLevel"), Literal("L1")))
+
+    def select(sparql):
+        rows = ds.query(sparql)
+        return [{str(v): str(r[v]) for v in rows.vars if r[v] is not None} for r in rows]
+
+    return select, days
+
+
+class TimelineMeetingPage(unittest.TestCase):
+
+    def test_limit_order_and_participants_survive_the_page_subquery(self):
+        with patch.object(server, "_sparql_select", side_effect=_paged_engine()[0]):
+            rows, err = server._timeline_from_graph(
+                limit=2, destination=OUTBOUND_DESTINATION)
+        self.assertIsNone(err)
+        self.assertEqual([r["summary"] for r in rows],
+                         ["Paged meeting 0", "Paged meeting 1"])
+        self.assertEqual([r["participants"] for r in rows],
+                         [["Person 0"], ["Person 1"]])
+
+    def test_ascending_page_preserves_exclusive_window_bounds(self):
+        select, days = _paged_engine()
+        with patch.object(server, "_sparql_select", side_effect=select):
+            rows, err = server._timeline_from_graph(
+                limit=2, start=days[4], end=days[0], ascending=True,
+                destination=OUTBOUND_DESTINATION)
+        self.assertIsNone(err)
+        self.assertEqual([r["summary"] for r in rows],
+                         ["Paged meeting 3", "Paged meeting 2"])
+        self.assertEqual([r["date"] for r in rows], [days[3], days[2]])
+
+    def test_page_is_limited_before_attendee_and_privacy_aggregation(self):
+        queries = []
+
+        def select(sparql):
+            queries.append(sparql)
+            return []
+
+        with patch.object(server, "_sparql_select", side_effect=select):
+            rows, err = server._timeline_from_graph(
+                limit=7, start="2026-11-20", end="2026-12-01", ascending=True,
+                destination=OUTBOUND_DESTINATION)
+        self.assertIsNone(err)
+        self.assertEqual(rows, [])
+        self.assertEqual(len(queries), 1)
+        query = " ".join(queries[0].split())
+        self.assertIn("SELECT ?m ?date WHERE", query)
+        page_start = query.index("SELECT ?m ?date WHERE")
+        page_end = query.index("OPTIONAL", page_start)
+        page = query[page_start:page_end]
+        self.assertIn("ORDER BY ASC(?date) LIMIT 7", page)
+        self.assertIn('FILTER(SUBSTR(STR(?date), 1, 10) > "2026-11-20")', page)
+        self.assertIn('FILTER(SUBSTR(STR(?date), 1, 10) < "2026-12-01")', page)
+        self.assertNotIn("GROUP_CONCAT", page)
+        self.assertNotIn("meetingAttendee", page)
+        self.assertNotIn("privacyLevel", page)
+        self.assertIn("GROUP_CONCAT", query[:page_start])
+        self.assertTrue(query.endswith("GROUP BY ?m ?date ORDER BY ASC(?date)"))
+
+
 if __name__ == "__main__":
     unittest.main()
