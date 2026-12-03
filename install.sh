@@ -425,7 +425,7 @@ _install_derive_preferences_agent() {
 	# Upgraded from a wrapper that kept no state: adopt the runner's own record.
 	if [[ ! -f "$TICK_STATE" && -f "$STATUS_FILE" && "$(_jf writer)" != "tick" ]]; then
 	    LAST_RUN_AT="$(_iso "$(_jf last_run_at)")"
-	    case "$(_jf outcome)" in written|empty) LAST_OK_AT="$LAST_RUN_AT" ;; esac
+	    case "$(_jf outcome)" in written) LAST_OK_AT="$LAST_RUN_AT" ;; esac
 	    LAST_NODES="$(_jf graph_node_count)"
 	    case "$LAST_NODES" in ''|*[!0-9]*) LAST_NODES="" ;; esac
 	fi
@@ -549,7 +549,7 @@ _install_derive_preferences_agent() {
 	        case "$(_jf outcome)" in
 	            written|empty)
 	                LAST_OK="$NOW"
-	                LAST_OK_AT="$LAST_RUN_AT"
+	                [[ "$(_jf outcome)" == written ]] && LAST_OK_AT="$LAST_RUN_AT"
 	                LAST_NODES="$(_jf graph_node_count)"
 	                case "$LAST_NODES" in ''|*[!0-9]*) LAST_NODES="" ;; esac
 	                ;;
@@ -25668,12 +25668,12 @@ done
 # The interest-profile compile (editor-frontpage tick) writes ~/.ostler/
 # preferences/interest_profile.json, which the digest and the pwg_preferences
 # tool read. It ran only hourly, so kick it here, plus the derive agent ("What
-# you like"). Bounded and skip-if-absent; the marker makes the derive kick count
+# you like"). Bounded and skip-if-absent; the marks make the derive kick count
 # once on a busy box (v1.0.120). Then the digest (context-refresh), and only
 # AFTER the compile finishes: nothing else orders them, and a digest run before
 # the profile exists shows no preferences until 13:00. Wait for the profile to
 # change (bounded; a failed compile still gets its digest at the bound).
-mkdir -p "${OSTLER_DIR}/state" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.after-import" 2>/dev/null || true
+mkdir -p "${OSTLER_DIR}/state" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.after-import" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.kick" 2>/dev/null || true
 _ks_bounded "gui/$(id -u)/com.ostler.derive-preferences"
 _efp_lbl="gui/$(id -u)/com.creativemachines.ostler.editor-frontpage"; _efp_prof="${OSTLER_INTEREST_PROFILE:-${OSTLER_DIR}/preferences/interest_profile.json}"; _efp_sum="$(cksum < "$_efp_prof" 2>/dev/null || true)"
 if launchctl print "$_efp_lbl" >/dev/null 2>&1; then

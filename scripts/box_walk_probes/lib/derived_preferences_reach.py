@@ -98,7 +98,11 @@ def read_route():
     """-> (fact, [labels]). A refused or unreachable read is a reading, not an absence."""
     import urllib.error
     import urllib.request
-    req = urllib.request.Request(ROUTE_URL, headers={"Authorization": "Bearer " + _token()} if _token() else {})
+    headers = {"X-Ostler-Destination": "owner_own_brief"}
+    token = _token()
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(ROUTE_URL, headers=headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(req, timeout=30) as resp:
@@ -140,7 +144,8 @@ def wait_for_route(wait_s, first_pass_s, read=None, status=None, clock=None, sle
     while True:
         route, labels = read()
         st = status()
-        completed = bool(st.get("last_completed_at") or st.get("last_run_at"))
+        completed = ((bool(st.get("last_completed_at")) and st.get("outcome") not in ("empty", "in_progress"))
+                     or (st.get("outcome") == "written" and bool(st.get("last_run_at"))))
         spent = clock() - t0
         # The first-pass extension applies only to a route that ANSWERED 200: an unreachable or refusing route
         # is not waiting on a derive pass, and keeps the 90 s wait (and its own verdict).
@@ -245,11 +250,40 @@ def self_test():
             return {"status": 200, "degraded": False, "items": n, "labels": n}, ["x"] * n
 
         def stt(done_at=done_at):
-            return {"last_run_at": "2026-01-01T00:00:00Z"} if done_at is not None and now[0] >= done_at else {}
+            return {"last_run_at": "2026-01-01T00:00:00Z", "outcome": "written"} \
+                if done_at is not None and now[0] >= done_at else {}
         r, d = wait_for_route(90, 2100, read=rd, status=stt, clock=lambda: now[0],
                               sleep=lambda s: now.__setitem__(0, now[0] + s))
         good = (r.get("items") or 0) == want_items and d["waited_s"] == want_waited
         print("  %s %s (items %s waited %s)" % ("ok  " if good else "BROKEN", label, r.get("items"), d["waited_s"]))
+        ok = ok and good
+    for label, st, want_completed, want_waited in (
+            ("an old empty runner status keeps the first-pass budget",
+             {"last_run_at": "2026-01-01T00:00:00Z", "outcome": "empty"}, False, 20),
+            ("an old empty status is not completed even with a carried completion timestamp",
+             {"last_run_at": "2026-01-01T00:00:00Z", "last_completed_at": "2026-01-01T00:00:00Z",
+              "outcome": "empty"}, False, 20),
+            ("an in-progress runner status is not a completed pass",
+             {"last_run_at": "2026-01-01T00:00:00Z", "last_completed_at": "2026-01-01T00:00:00Z",
+              "outcome": "in_progress"}, False, 20),
+            ("a deferred tick is not a completed pass",
+             {"last_run_at": "2026-01-01T00:00:00Z", "outcome": "deferred"}, False, 20),
+            ("a runner-written completed pass uses the post-pass budget",
+             {"last_run_at": "2026-01-01T00:00:00Z", "outcome": "written"}, True, 10),
+            ("a deferred tick carrying a written completion uses the post-pass budget",
+             {"last_completed_at": "2026-01-01T00:00:00Z", "outcome": "deferred"}, True, 10),
+            ("a legacy completion timestamp without an outcome remains completed",
+             {"last_completed_at": "2026-01-01T00:00:00Z"}, True, 10)):
+        now = [0.0]
+
+        def empty_route():
+            return {"status": 200, "degraded": True, "items": 0, "labels": 0}, []
+
+        r, d = wait_for_route(10, 20, read=empty_route, status=lambda: st, clock=lambda: now[0],
+                              sleep=lambda s: now.__setitem__(0, now[0] + s))
+        good = d["completed_pass"] is want_completed and d["waited_s"] == want_waited and d["budget_s"] == want_waited
+        print("  %s %s (completed %s waited %s budget %s)"
+              % ("ok  " if good else "BROKEN", label, d["completed_pass"], d["waited_s"], d["budget_s"]))
         ok = ok and good
     expect("names_any counts whole labels only", {"route": {"status": 200, "degraded": False, "items": 1, "labels": 1},
            "digest": {"present": True, "preferences_lines": 1, "names_derived": names_any("Jazzy things", ["jazz"])},
