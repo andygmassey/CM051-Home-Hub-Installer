@@ -101,54 +101,151 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# THE NEWEST CUT MANIFEST MUST HAVE A cut.env BESIDE IT.
+# THE NEWEST CUT MANIFEST MUST PAIR WITH A RESOLVABLE cut.env -- READ FROM THE
+# TAG OBJECT, NEVER FROM MAIN'S WORKING TREE.
 #
-# THE DEFECT. cut.yml demands two files of a tag and until 2026-08-13 they
-# lived in different repos:
+# THE DEFECT THIS SECTION CAUGHT ON 2026-08-13: cut.yml demands two files of a
+# tag and they lived in different repos, so 'rollforward_gate.sh --cut <TAG>'
+# could not resolve for ANY tag. The v1.0.24 tag push died on it, the cut job
+# was SKIPPED, and nothing was signed.
 #
-#   "Tag must match the in-repo cut record"  cut-manifests/<TAG>.yaml   CM051
-#   "Rollforward claims" runs --cut <TAG>    cuts/<TAG>/cut.env         OS003
+# THE SECOND DEFECT, measured 2026-12-03 on origin/main 22ed2d51c: this
+# section used to require cuts/<newest>/cut.env IN MAIN'S WORKING TREE. But a
+# cut record lives on its cut branch until the tag exists: cut-manifests/
+# v1.0.136.yaml is on main while v1.0.136 is an OPEN, HELD cut whose cut.env
+# exists only on cut/v1.0.136 (#3645, DO NOT MERGE), so every unrelated PR
+# went red on a state that is correct by design. A held, untagged cut is not
+# a broken tagged release.
 #
-# Nothing asserted the pairing and nothing carried the second across, so
-# `cuts/v*/cut.env` here matched NOTHING and --cut could not resolve for ANY
-# tag. Not a missing v1.0.24; a missing category. The v1.0.24 tag push died on
-# it, the cut job was SKIPPED, and nothing was signed.
+# SO THE PREDICATE IS NOW SCOPED TO TAGGED CUTS, and it reads the tag OBJECT:
 #
-# SCOPED TO THE NEWEST MANIFEST, AND NO WIDER. A draft of this asserted the
-# pairing for EVERY manifest and went red on 13, because CM051 keeps manifests
-# back to v1.0.11 while only six cuts ever had a cut.env. That gate would have
-# been permanently red on main, curable only by retro-filling nine dead cuts
-# with invented pins. A version nobody will cut again does not need a
-# resolvable cut.env, so demanding one is a gate stricter than the defect it
-# names -- the v1018-D011 shape.
+#   * The newest manifest with no tag ref is OPEN/UNTAGGED: reported as such,
+#     never required to have cut.env on main, and NEVER a failure by itself.
+#   * The newest manifest that HAS a tag ref is validated: its cut.env must
+#     exist IN THE TAG OBJECT ('git show <tag>:cuts/<version>/cut.env') and
+#     both pins (DAEMON_COMMIT, CM051) must be present and non-empty. This is
+#     the same pairing the tag-time gate enforces, so the check still means
+#     something on every PR.
+#   * A TAGGED manifest with no cut.env in its tag object is a FAIL. A cut.env
+#     with an empty pin is a FAIL. No tagged manifest at all, or tag evidence
+#     that cannot be read, is CANNOT-RUN with a NONZERO exit -- never PASS,
+#     and there is no blanket skip and no CANNOT-RUN with exit 0.
 #
-# COMPUTED, never a remembered version list: `sort -V` picks the newest, so a
-# new manifest is covered the day it lands with nobody editing this file.
-newest="$(ls "$HERE"/cut-manifests/v*.yaml 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.yaml$//' | sort -V | tail -1)"
-if [ -z "${newest:-}" ]; then
-	# Zero manifests would make this pass by examining nothing. Say what was
-	# examined; a zero denominator reads as success.
-	fail "no cut-manifests/v*.yaml found -- this check examined nothing, which is not the same as finding nothing wrong"
-elif [ -f "$HERE/cuts/$newest/cut.env" ]; then
-	pass "newest manifest $newest has a resolvable cuts/$newest/cut.env"
-else
-	fail "cut-manifests/$newest.yaml is the newest cut but cuts/$newest/cut.env does NOT exist -- 'rollforward_gate.sh --cut $newest' dies with PARSE ERROR, preflight goes red, and the cut job is SKIPPED with nothing signed"
-fi
-
-# BOTH declared pins must actually bind. A cut.env that exists but sets
-# neither key satisfies the check above while binding nothing, which is how a
-# repo gate ends up asserting main -- the failure the runner's own header
-# describes. OS003's v1.0.24 cut.env was exactly this: 62 lines of pins, and
-# neither of the two keys the gate reads.
-if [ -n "${newest:-}" ] && [ -f "$HERE/cuts/$newest/cut.env" ]; then
+# The controls below prove every one of those arms before the real check runs.
+_pair_newest_cut() {
+	local root="$1"
+	local manifests newest tagged="" v env k val tmp
+	manifests="$(ls "$root"/cut-manifests/v*.yaml 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.yaml$//' | sort -V)"
+	if [ -z "$manifests" ]; then
+		printf 'CANNOT-RUN  no cut-manifests/v*.yaml found -- the pairing check examined nothing, which is not the same as finding nothing wrong\n'
+		return 2
+	fi
+	newest="$(printf '%s\n' "$manifests" | tail -1)"
+	while IFS= read -r v; do
+		[ -n "$v" ] || continue
+		if git -C "$root" rev-parse --verify --quiet "refs/tags/$v" >/dev/null 2>&1; then
+			tagged="$v"
+		fi
+	done <<< "$manifests"
+	if [ -z "$tagged" ]; then
+		printf 'CANNOT-RUN  no TAGGED cut manifest found (newest is %s) -- there is no tag object to validate, which is not the same as nothing being wrong\n' "$newest"
+		return 2
+	fi
+	if [ "$tagged" != "$newest" ]; then
+		printf 'OPEN  %s is an OPEN UNTAGGED cut: its cut.env lives on the held cut branch by design, so it is not required on main and is not a tagged-cut failure. Validating the newest TAGGED cut %s from its tag object instead.\n' "$newest" "$tagged"
+	fi
+	if ! env="$(git -C "$root" show "$tagged:cuts/$tagged/cut.env" 2>/dev/null)"; then
+		printf 'FAIL  %s is a TAGGED cut but its tag object carries no cuts/%s/cut.env -- the tag-time pairing is genuinely broken\n' "$tagged" "$tagged"
+		return 1
+	fi
+	tmp="$(mktemp)" || return 2
+	printf '%s\n' "$env" > "$tmp"
 	for k in DAEMON_COMMIT CM051; do
-		v="$( set +u; . "$HERE/cuts/$newest/cut.env" >/dev/null 2>&1; eval "printf '%s' \"\${$k:-}\"" )"
-		if [ -n "$v" ]; then
-			pass "$newest binds $k=$v"
+		val="$( set +u; . "$tmp" >/dev/null 2>&1; eval "printf '%s' \"\${$k:-}\"" )"
+		if [ -n "$val" ]; then
+			printf 'PASS  %s binds %s (read from the tag object)\n' "$tagged" "$k"
 		else
-			fail "cuts/$newest/cut.env sets no $k -- the gate binds an empty pin and every gate needing it goes CANNOT-RUN, while the cut still reads as pinned"
+			printf 'FAIL  the tag object cut.env for %s sets no %s -- the gate binds an empty pin and every gate needing it goes CANNOT-RUN, while the cut still reads as pinned\n' "$tagged" "$k"
+			rm -f "$tmp"
+			return 1
 		fi
 	done
+	rm -f "$tmp"
+	return 0
+}
+
+# SELF-TEST CONTROLS. Every arm of the predicate is driven against a synthetic
+# git repo in a temp dir and the outcome asserted. A control that cannot fail
+# proves nothing, so each asserts BOTH the exit code and the arm keyword.
+_pair_control() {
+	local name="$1" want_rc="$2" want_word="$3" out rc
+	out="$(_pair_newest_cut "$4" 2>&1)"; rc=$?
+	if [ "$rc" -eq "$want_rc" ] && grep -q "$want_word" <<< "$out"; then
+		pass "control: $name (rc $rc, '$want_word' present)"
+	else
+		fail "control: $name -- wanted rc $want_rc with '$want_word', got rc $rc: $(printf '%s' "$out" | head -1)"
+	fi
+}
+
+_pair_selftest() {
+	local t
+	# Arm 1: an OPEN UNTAGGED newest manifest is reported OPEN and the newest
+	# TAGGED pair is validated from the tag object (rc 0, 'OPEN' present).
+	t="$(mktemp -d)"; git -C "$t" init -q
+	mkdir -p "$t/cut-manifests" "$t/cuts/v1.0.135"
+	printf 'v\n' > "$t/cut-manifests/v1.0.135.yaml"
+	printf 'v\n' > "$t/cut-manifests/v1.0.136.yaml"
+	printf 'DAEMON_COMMIT=aaa\nCM051=bbb\n' > "$t/cuts/v1.0.135/cut.env"
+	git -C "$t" add -A >/dev/null 2>&1
+	git -C "$t" -c user.email=fixture@example.com -c user.name=fixture commit -qm fixture
+	git -C "$t" tag v1.0.135
+	_pair_control "open untagged newest is OPEN, tagged pair validated" 0 "OPEN" "$t"
+	rm -rf "$t"
+
+	# Arm 2: a TAGGED manifest with no cut.env in its tag object FAILS (rc 1).
+	t="$(mktemp -d)"; git -C "$t" init -q
+	mkdir -p "$t/cut-manifests"
+	printf 'v\n' > "$t/cut-manifests/v1.0.135.yaml"
+	git -C "$t" add -A >/dev/null 2>&1
+	git -C "$t" -c user.email=fixture@example.com -c user.name=fixture commit -qm fixture
+	git -C "$t" tag v1.0.135
+	_pair_control "tagged cut with no cut.env in the tag object FAILS" 1 "FAIL" "$t"
+	rm -rf "$t"
+
+	# Arm 3: a cut.env with an empty pin FAILS (rc 1).
+	t="$(mktemp -d)"; git -C "$t" init -q
+	mkdir -p "$t/cut-manifests" "$t/cuts/v1.0.135"
+	printf 'v\n' > "$t/cut-manifests/v1.0.135.yaml"
+	printf 'DAEMON_COMMIT=aaa\nCM051=\n' > "$t/cuts/v1.0.135/cut.env"
+	git -C "$t" add -A >/dev/null 2>&1
+	git -C "$t" -c user.email=fixture@example.com -c user.name=fixture commit -qm fixture
+	git -C "$t" tag v1.0.135
+	_pair_control "cut.env with an empty pin FAILS" 1 "FAIL" "$t"
+	rm -rf "$t"
+
+	# Arm 4: no tagged manifest at all is CANNOT-RUN, nonzero, never PASS (rc 2).
+	t="$(mktemp -d)"; git -C "$t" init -q
+	mkdir -p "$t/cut-manifests"
+	printf 'v\n' > "$t/cut-manifests/v1.0.136.yaml"
+	git -C "$t" add -A >/dev/null 2>&1
+	git -C "$t" -c user.email=fixture@example.com -c user.name=fixture commit -qm fixture
+	_pair_control "no tagged manifest is CANNOT-RUN nonzero" 2 "CANNOT-RUN" "$t"
+	rm -rf "$t"
+}
+
+echo "pairing controls:"
+_pair_selftest
+
+_pair_newest_cut "$HERE"
+pair_rc=$?
+if [ "$pair_rc" -eq 1 ]; then
+	fails=$((fails + 1))
+elif [ "$pair_rc" -eq 2 ]; then
+	# CANNOT-RUN is never a pass and never a quiet exit 0: it ends the test
+	# nonzero with the reason printed by the predicate.
+	echo ""
+	printf '\033[0;31mrollforward pin: CANNOT-RUN (tag evidence unavailable)\033[0m\n'
+	exit 2
 fi
 
 # The runner must be able to FIND the registry at its default path, which is
