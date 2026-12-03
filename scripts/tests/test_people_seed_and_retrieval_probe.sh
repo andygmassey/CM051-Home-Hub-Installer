@@ -131,6 +131,7 @@ VECTOR_SIZE = 768
 OXI = {}       # slug -> {"name":..., "uri":...}
 OXI_TWINS = {} # slug -> [uri, ...]: extra people sharing a slug (test-only seed)
 QDRANT = {}    # id -> point
+SEARCH_DESTINATIONS = []
 LOCK = threading.Lock()
 
 # Synthetic decoy. Constructed, and intentionally NOT on the probe's allowlist,
@@ -169,7 +170,7 @@ def context_payload(name):
                        "person_uri": uri}}
 
 
-def search_payload(q):
+def search_payload(q, destination):
     if MODE == "search_empty":
         return {"query": q, "results": [], "count": 0}
     with LOCK:
@@ -178,6 +179,8 @@ def search_payload(q):
     for p in pts:
         pay = p.get("payload", {})
         if pay.get("contact_type") != "person":
+            continue
+        if destination != "owner_own_brief" or pay.get("privacy_level") == "L3":
             continue
         nm = pay.get("display_name", "")
         if nm == q:
@@ -226,7 +229,8 @@ class Handler(BaseHTTPRequestHandler):
                         held.setdefault(k, []).append(v["uri"])
                 for k, v in OXI_TWINS.items():
                     held.setdefault(k, []).extend(v)
-            self._send(200, {"held": held})
+                destinations = list(SEARCH_DESTINATIONS)
+            self._send(200, {"held": held, "search_destinations": destinations})
             return
 
         # A box that answers every AUTHENTICATED path with a valid-looking
@@ -302,7 +306,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authed():
                 self._send(401, {"error": "unauthorised"})
                 return
-            self._send(200, search_payload((qs.get("q") or [""])[0]))
+            destination = self.headers.get("X-Ostler-Destination") or "unknown"
+            with LOCK:
+                SEARCH_DESTINATIONS.append(destination)
+            self._send(200, search_payload((qs.get("q") or [""])[0], destination))
             return
 
         if path == "/qdrant/collections/people":
@@ -585,6 +592,13 @@ run_case() {
         /bin/bash "$PROBE" > "$outfile" 2>&1
     local rc=$?
 
+    local search_destinations=""
+    if [ "$mode" = "green" ]; then
+        search_destinations="$(curl -sS --noproxy '*' \
+            "http://127.0.0.1:${port}/api/api/_test/state" | python3 -c \
+            'import json,sys; print(",".join(json.load(sys.stdin)["search_destinations"]))')"
+    fi
+
     kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""
 
     local ok=0
@@ -600,12 +614,19 @@ run_case() {
         ''|*[!0-9]*) ;;
         *) if [ "$rc" -eq "$expect" ]; then ok=1; else ok=0; fi ;;
     esac
+    if [ "$mode" = "green" ] && \
+            [ "$search_destinations" != "owner_own_brief,owner_own_brief" ]; then
+        ok=0
+    fi
 
     if [ "$ok" = "1" ]; then
         echo "PASS [${mode}] ${label} (exit ${rc})"
         PASSES=$((PASSES + 1))
     else
         echo "FAIL [${mode}] ${label} -- expected ${expect}, got exit ${rc}"
+        if [ "$mode" = "green" ]; then
+            echo "     search destinations: ${search_destinations:-<unavailable>} (want owner_own_brief,owner_own_brief)"
+        fi
         echo "----- probe output -----"; cat "$outfile"; echo "------------------------"
         FAILS=$((FAILS + 1))
     fi
@@ -618,6 +639,78 @@ run_case() {
         *) echo "FAIL [${mode}] last stdout line is not the verdict: ${last}"
            FAILS=$((FAILS + 1)) ;;
     esac
+}
+
+run_destination_privacy_controls() {
+    local portfile="${WORK}/port.destination-privacy"
+    local errfile="${WORK}/err.destination-privacy"
+    rm -f "$portfile"
+    MODE="green" FAKE_TOKEN="probe-test-token" \
+        python3 "$FAKE" "$portfile" >/dev/null 2>"$errfile" &
+    SERVER_PID=$!
+    if ! wait_for_fake_box "$SERVER_PID" "$portfile"; then
+        echo "FAIL [destination-privacy] HARNESS: fake box never became ready"
+        HARNESS_FAILS=$((HARNESS_FAILS + 1))
+        kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""
+        return
+    fi
+
+    local detail rc
+    detail="$(python3 - "$FAKE_BOX_PORT" 2>&1 <<'PRIVACYPY'
+import json
+import sys
+import urllib.request
+
+base = "http://127.0.0.1:%s" % sys.argv[1]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+name = "Synthetic Privacy Fixture"
+l1_uri = "https://schema.ostler.ai/ontology#person_privacy_l1"
+l3_uri = "https://schema.ostler.ai/ontology#person_privacy_l3"
+
+
+def call(path, method="GET", payload=None, destination=None):
+    headers = {"Authorization": "Bearer probe-test-token"}
+    data = None
+    if destination is not None:
+        headers["X-Ostler-Destination"] = destination
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode()
+    request = urllib.request.Request(
+        base + path, data=data, headers=headers, method=method)
+    with opener.open(request, timeout=5) as response:
+        return json.loads(response.read())
+
+
+call("/qdrant/collections/people/points", method="PUT", payload={"points": [
+    {"id": "privacy-l1", "payload": {
+        "display_name": name, "contact_type": "person",
+        "person_uri": l1_uri, "privacy_level": "L1"}},
+    {"id": "privacy-l3", "payload": {
+        "display_name": name, "contact_type": "person",
+        "person_uri": l3_uri, "privacy_level": "L3"}},
+]})
+query = "/api/api/v1/people/search?q=Synthetic%20Privacy%20Fixture"
+undeclared = call(query)
+assert undeclared == {"query": name, "results": [], "count": 0}, \
+    "undeclared L1 read must stay empty: %r" % undeclared
+owner = call(query, destination="owner_own_brief")
+assert owner["count"] == 1 and len(owner["results"]) == 1, owner
+assert owner["results"][0]["person_uri"] == l1_uri, owner
+assert all(row.get("person_uri") != l3_uri for row in owner["results"]), \
+    "owner-brief L3 control leaked: %r" % owner
+PRIVACYPY
+)"
+    rc=$?
+    kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""
+
+    if [ "$rc" -eq 0 ]; then
+        echo "PASS [destination-privacy] undeclared L1 stays empty; owner-brief serves L1 but hides L3"
+        PASSES=$((PASSES + 1))
+    else
+        echo "FAIL [destination-privacy] ${detail}"
+        FAILS=$((FAILS + 1))
+    fi
 }
 
 echo "=== people_seed_and_retrieval: does the gate actually fire? ==="
@@ -761,6 +854,7 @@ run_case leak             fail "RED: cleanup accepted but the fixture is still r
 # how the probe came to be measuring the wrong port in the first place.
 run_case wrong_service    fail "RED: port answers /health but serves HTML for /api/v1/hydration/status (not the assistant API)"
 run_case json_body_html_ctype fail "RED: right JSON body under text/html -- content-type arm of the identity judge"
+run_destination_privacy_controls
 
 echo ""
 # ---------------------------------------------------------------------------
