@@ -663,7 +663,7 @@ import urllib.request
 
 base = "http://127.0.0.1:%s" % sys.argv[1]
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-name = "Synthetic Privacy Fixture"
+name = "Nathan Brown"
 l1_uri = "https://schema.ostler.ai/ontology#person_privacy_l1"
 l3_uri = "https://schema.ostler.ai/ontology#person_privacy_l3"
 
@@ -690,7 +690,7 @@ call("/qdrant/collections/people/points", method="PUT", payload={"points": [
         "display_name": name, "contact_type": "person",
         "person_uri": l3_uri, "privacy_level": "L3"}},
 ]})
-query = "/api/api/v1/people/search?q=Synthetic%20Privacy%20Fixture"
+query = "/api/api/v1/people/search?q=Nathan%20Brown"
 undeclared = call(query)
 assert undeclared == {"query": name, "results": [], "count": 0}, \
     "undeclared L1 read must stay empty: %r" % undeclared
