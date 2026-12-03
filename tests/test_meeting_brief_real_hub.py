@@ -13,6 +13,8 @@ Arms:
   2 contract  every Hub field the composer reads exists in the real response,
               and the fields the first draft guessed (mutual_contacts,
               first_contact, awaiting_reply ...) do not exist
+  2a walk     the forwarding shim preserves the destination, and the scale
+              neighbour does not collide with the no-history fixture
   3 drift     the fixtures the oa composer tests consume equal a fresh capture
   4 sender    the sender as shipped in install.sh, driven against the real Hub:
               it authenticates, hands the composer the right arguments, sends
@@ -35,17 +37,22 @@ import sys
 import tempfile
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests/helpers"))
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/box_walk_probes/lib"))
 
 try:
     from real_hub import RealHub, RealHubUnavailable, _free_port
     import real_hub_seed as seed
     import capture_meeting_brief_hub_fixtures as cap
+    import meeting_brief_sent_text as walk_probe
+    import owner_digest
+    import scale_fixture
 except Exception as exc:  # pyoxigraph / cryptography / httpx missing
     print("CANNOT-RUN: could not import the real-Hub harness:", exc)
     sys.exit(2)
@@ -114,6 +121,65 @@ def serve(handler):
     srv = ThreadingHTTPServer(("127.0.0.1", port), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, port
+
+
+def walk_forwarding_and_neighbour_regressions(hub):
+    def open_url(url, headers):
+        req = urllib.request.Request(url, headers=headers)
+        return urllib.request.urlopen(req, timeout=20)
+
+    def get(path, destination="owner_own_brief"):
+        incoming = {} if destination is None else {"X-Ostler-Destination": destination}
+        with walk_probe.forward_hub_get(open_url, hub.url, path, incoming, hub.TOKEN) as response:
+            return json.loads(response.read())
+
+    try:
+        rich_path = f"/api/v1/person/{seed.RICH['slug']}/timeline"
+        rich = get(rich_path)
+        rich_topics = [e.get("summary", "") for e in rich["events"] if e.get("type") == "meeting"]
+        check("the walk forwarding shim preserves the L1 Lisbon topic",
+              "Lisbon workshop budget review" in rich_topics, str(rich_topics))
+        dropped = get(rich_path, destination=None)
+        dropped_topics = [e.get("summary", "") for e in dropped["events"] if e.get("type") == "meeting"]
+        check("MUTANT: dropping X-Ostler-Destination withholds the Lisbon topic",
+              "Lisbon workshop budget review" not in dropped_topics, str(dropped_topics))
+
+        hub.store.clear()
+        seed.seed(hub)
+        hub.update(scale_fixture.neighbour_update("fixtureowner", "2030-01-01T09:00:00Z"))
+        check("the scale neighbour and owner-digest note use the renamed synthetic cast",
+              scale_fixture.NEIGHBOUR_NOTE == owner_digest.NEIGHBOUR_NOTE
+              and scale_fixture.NEIGHBOUR_NOTE.startswith("Nathan Brown "))
+        none_path = "/api/v1/people/context?name=" + urllib.parse.quote(seed.NONE["name"])
+        none = get(none_path)
+        none_timeline = get(f"/api/v1/person/{seed.NONE['slug']}/timeline")
+        none_meetings = [e for e in none_timeline["events"] if e.get("type") == "meeting"]
+        check("the composed scale fixture leaves one unambiguous Philip Coe at Globex Corp",
+              none.get("person", {}).get("organisation") == "Globex Corp"
+              and none.get("person", {}).get("slug") == seed.NONE["slug"]
+              and "matches" not in none, str(none))
+        check("the composed scale fixture preserves the truthful no-history result",
+              none_timeline.get("found") is True and not none_meetings, str(none_timeline))
+
+        hub.store.clear()
+        seed.seed(hub)
+        old_neighbour = scale_fixture.neighbour_update(
+            "fixtureowner", "2030-01-01T09:00:00Z").replace("Nathan Brown", seed.NONE["name"])
+        hub.update(old_neighbour)
+        duplicate = get(none_path)
+        check("MUTANT: the old duplicate neighbour hides the single Globex Corp person",
+              duplicate.get("count") == 2 and "person" not in duplicate
+              and len(duplicate.get("matches", [])) == 2, str(duplicate))
+        try:
+            get(f"/api/v1/person/{seed.NONE['slug']}/timeline")
+        except urllib.error.HTTPError as exc:
+            check("MUTANT: the old duplicate neighbour makes the no-history timeline ambiguous",
+                  exc.code == 409, str(exc.code))
+        else:
+            check("MUTANT: the old duplicate neighbour makes the no-history timeline ambiguous", False)
+    finally:
+        hub.store.clear()
+        seed.seed(hub)
 
 
 # The owner's brief channel, in the two spellings config.toml really has: the
@@ -280,6 +346,9 @@ def main():
                           "meeting_count", "awaiting_reply", "first_seen", "known_since"):
                     check(f"the Hub has no '{g}' field", g not in blob)
                 check("an L3 fact never leaves the Hub", "medical" not in blob.lower())
+
+                print("-- 2a walk: destination forwarding and scale-fixture composition --")
+                walk_forwarding_and_neighbour_regressions(hub)
 
                 print("-- 3 drift: oa fixtures equal a fresh capture of the real Hub --")
                 fresh = cap.capture()
