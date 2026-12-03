@@ -144,7 +144,8 @@ def wait_for_route(wait_s, first_pass_s, read=None, status=None, clock=None, sle
     while True:
         route, labels = read()
         st = status()
-        completed = bool(st.get("last_completed_at")) or (st.get("outcome") == "written" and bool(st.get("last_run_at")))
+        completed = ((bool(st.get("last_completed_at")) and st.get("outcome") not in ("empty", "in_progress"))
+                     or (st.get("outcome") == "written" and bool(st.get("last_run_at"))))
         spent = clock() - t0
         # The first-pass extension applies only to a route that ANSWERED 200: an unreachable or refusing route
         # is not waiting on a derive pass, and keeps the 90 s wait (and its own verdict).
@@ -259,12 +260,20 @@ def self_test():
     for label, st, want_completed, want_waited in (
             ("an old empty runner status keeps the first-pass budget",
              {"last_run_at": "2026-01-01T00:00:00Z", "outcome": "empty"}, False, 20),
+            ("an old empty status is not completed even with a carried completion timestamp",
+             {"last_run_at": "2026-01-01T00:00:00Z", "last_completed_at": "2026-01-01T00:00:00Z",
+              "outcome": "empty"}, False, 20),
             ("an in-progress runner status is not a completed pass",
-             {"last_run_at": "2026-01-01T00:00:00Z", "outcome": "in_progress"}, False, 20),
+             {"last_run_at": "2026-01-01T00:00:00Z", "last_completed_at": "2026-01-01T00:00:00Z",
+              "outcome": "in_progress"}, False, 20),
             ("a deferred tick is not a completed pass",
              {"last_run_at": "2026-01-01T00:00:00Z", "outcome": "deferred"}, False, 20),
             ("a runner-written completed pass uses the post-pass budget",
-             {"last_run_at": "2026-01-01T00:00:00Z", "outcome": "written"}, True, 10)):
+             {"last_run_at": "2026-01-01T00:00:00Z", "outcome": "written"}, True, 10),
+            ("a deferred tick carrying a written completion uses the post-pass budget",
+             {"last_completed_at": "2026-01-01T00:00:00Z", "outcome": "deferred"}, True, 10),
+            ("a legacy completion timestamp without an outcome remains completed",
+             {"last_completed_at": "2026-01-01T00:00:00Z"}, True, 10)):
         now = [0.0]
 
         def empty_route():

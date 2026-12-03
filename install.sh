@@ -425,7 +425,7 @@ _install_derive_preferences_agent() {
 	# Upgraded from a wrapper that kept no state: adopt the runner's own record.
 	if [[ ! -f "$TICK_STATE" && -f "$STATUS_FILE" && "$(_jf writer)" != "tick" ]]; then
 	    LAST_RUN_AT="$(_iso "$(_jf last_run_at)")"
-	    case "$(_jf outcome)" in written|empty) LAST_OK_AT="$LAST_RUN_AT" ;; esac
+	    case "$(_jf outcome)" in written) LAST_OK_AT="$LAST_RUN_AT" ;; esac
 	    LAST_NODES="$(_jf graph_node_count)"
 	    case "$LAST_NODES" in ''|*[!0-9]*) LAST_NODES="" ;; esac
 	fi
@@ -549,7 +549,7 @@ _install_derive_preferences_agent() {
 	        case "$(_jf outcome)" in
 	            written|empty)
 	                LAST_OK="$NOW"
-	                LAST_OK_AT="$LAST_RUN_AT"
+	                [[ "$(_jf outcome)" == written ]] && LAST_OK_AT="$LAST_RUN_AT"
 	                LAST_NODES="$(_jf graph_node_count)"
 	                case "$LAST_NODES" in ''|*[!0-9]*) LAST_NODES="" ;; esac
 	                ;;
