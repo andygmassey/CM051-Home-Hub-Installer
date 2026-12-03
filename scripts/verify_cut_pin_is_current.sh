@@ -19,12 +19,16 @@
 # subprocess-shaped search: PROVED-RED-NONE here meant "not recognised", never
 # "not proven".
 #
-# What is actually proven, from `--self-test`, 16 passed / 0 failed (tag gate arms 10-15 added 2026-11-13):
+# What is actually proven, from `--self-test`, 22 passed / 0 failed:
 #   (1) RED   a pin whose install.sh predates the fix exits 1
 #   (4) RED   fires even though the pin IS an ancestor of the ref, which is the
 #             exact excuse that would otherwise wave the red away
 #   (5) GREEN re-pointing the pin exits 0, so it can say yes as well as no
 #   (7)(8)(9) CANNOT-RUN limbs each exit 2, never 0
+#   (16) GREEN an abandoned record compares its pin with its walked candidate,
+#              not unrelated current main
+#   (17)(18) CANNOT-RUN when that candidate is absent or not a full SHA
+#   (19) RED  an abandoned pin that differs from its walked candidate still blocks
 #
 # Control (1) reproduces the v1.0.31 shape described below on a real git
 # fixture, so this is a known-failing fixture in the full sense: the gate is
@@ -178,8 +182,28 @@ run_gate() {
         return 2
     fi
 
-    # Read the key without sourcing. cut.env is written for a permissive shell
+    # Read keys without sourcing. cut.env is written for a permissive shell
     # and may legitimately set variables this gate has no business inheriting.
+    local cut_status
+    cut_status="$(grep -E '^[[:space:]]*CUT_STATUS=' "$env_file" | tail -1 | sed -E 's/^[[:space:]]*CUT_STATUS=//; s/[[:space:]]*(#.*)?$//')"
+
+    # An abandoned cut is history even though it has no tag. Its historical pin
+    # must still match the candidate that was walked, not whatever main later
+    # became. The candidate is an immutable full SHA in the record.
+    if [ "$cut_status" = "ABANDONED" ]; then
+        local walked_candidate
+        walked_candidate="$(grep -E '^[[:space:]]*WALKED_CANDIDATE_CM051=' "$env_file" | tail -1 | sed -E 's/^[[:space:]]*WALKED_CANDIDATE_CM051=//; s/[[:space:]]*(#.*)?$//')"
+        [ -n "$walked_candidate" ] || {
+            echo "CANNOT-RUN: abandoned ${env_file} declares no WALKED_CANDIDATE_CM051" >&2
+            return 2
+        }
+        grep -Eq '^[0-9a-f]{40}$' <<<"$walked_candidate" || {
+            echo "CANNOT-RUN: WALKED_CANDIDATE_CM051 is not a full lowercase commit SHA" >&2
+            return 2
+        }
+        ref="$walked_candidate"
+    fi
+
     local pin
     pin="$(grep -E '^[[:space:]]*CM051=' "$env_file" | tail -1 | sed -E 's/^[[:space:]]*CM051=//; s/[[:space:]]*(#.*)?$//')"
     [ -n "$pin" ] || { echo "CANNOT-RUN: ${env_file} declares no CM051= pin" >&2; return 2; }
@@ -205,7 +229,11 @@ run_gate() {
 
     echo "cut-pin: ${cut}"
     echo "  pinned CM051   ${pin_sha}"
-    echo "  ref being cut  ${ref_sha}  (${ref})"
+    if [ "$cut_status" = "ABANDONED" ]; then
+        echo "  walked candidate ${ref_sha}  (${ref})"
+    else
+        echo "  ref being cut  ${ref_sha}  (${ref})"
+    fi
     echo "  install.sh @pin ${pin_blob}"
     echo "  install.sh @ref ${ref_blob}"
     echo "  DAEMON_COMMIT   NOT CHECKED HERE (lives in another repository; this"
@@ -234,9 +262,14 @@ run_gate() {
         echo "  exactly why cut.env specifies blob identity and this gate obeys it." >&2
         echo >&2
     fi
-    echo "  FIX: re-point CM051= in ${env_file} to the ref being cut, then re-run" >&2
-    echo "  this AFTER the last merge rather than before it. A pin chosen early" >&2
-    echo "  and trusted is a pin that goes stale while you are not looking." >&2
+    if [ "$cut_status" = "ABANDONED" ]; then
+        echo "  FIX: correct the historical CM051 pin or walked candidate SHA." >&2
+        echo "  Never re-point an abandoned record to unrelated current main." >&2
+    else
+        echo "  FIX: re-point CM051= in ${env_file} to the ref being cut, then re-run" >&2
+        echo "  this AFTER the last merge rather than before it. A pin chosen early" >&2
+        echo "  and trusted is a pin that goes stale while you are not looking." >&2
+    fi
     return 1
 }
 
@@ -365,6 +398,56 @@ if [ "$SELF_TEST" -eq 1 ]; then
     ( run_gate "$HOME_REPO" "v1.0.34" "HEAD" ) >/dev/null 2>&1
     [ $? -eq 2 ] && ok "(9) CANNOT-RUN when cut.env declares no CM051 pin" \
                  || no "(9) a pin-less cut.env did not produce CANNOT-RUN"
+
+    # An abandoned record has no tag to tell the gate it is history. It must
+    # name the walked candidate explicitly and still prove the pin against it.
+    ABANDONED_REPO="$d/abandoned"
+    mkdir -p "$ABANDONED_REPO/cuts/v1.0.136"
+    (
+      cd "$ABANDONED_REPO"
+      git init -q .
+      git config user.email t@t; git config user.name t
+      printf 'echo "walked installer"\n' > install.sh
+      git add -A && git commit -qm "pinned installer"
+      ABANDONED_PIN="$(git rev-parse HEAD)"
+      printf 'synthetic candidate\n' > candidate.txt
+      git add -A && git commit -qm "walked candidate"
+      ABANDONED_CANDIDATE="$(git rev-parse HEAD)"
+      printf 'CM051=%s\nCUT_STATUS=ABANDONED\nWALKED_CANDIDATE_CM051=%s\n' \
+          "$ABANDONED_PIN" "$ABANDONED_CANDIDATE" > cuts/v1.0.136/cut.env
+      git add -A && git commit -qm "abandoned cut record"
+      cp cuts/v1.0.136/cut.env "$d/abandoned.env"
+      printf 'echo "later main installer"\n' > install.sh
+      git add -A && git commit -qm "main moves after the abandoned walk"
+    ) >/dev/null 2>&1
+
+    ( run_gate "$ABANDONED_REPO" "v1.0.136" "HEAD" ) > "$d/abandoned.out" 2>&1; rca=$?
+    [ "$rca" -eq 0 ] && ok "(16) ABANDONED: historical pin is compared with the walked candidate, not main" \
+                     || no "(16) abandoned record gave exit ${rca}, expected green 0"
+    grep -q 'walked candidate' "$d/abandoned.out" \
+        && ok "(16b) the green output names the walked-candidate denominator" \
+        || no "(16b) abandoned green did not name its denominator"
+
+    grep -v '^WALKED_CANDIDATE_CM051=' "$d/abandoned.env" > "$ABANDONED_REPO/cuts/v1.0.136/cut.env"
+    ( run_gate "$ABANDONED_REPO" "v1.0.136" "HEAD" ) >/dev/null 2>&1
+    [ $? -eq 2 ] && ok "(17) ABANDONED without a walked candidate is CANNOT-RUN, never PASS" \
+                 || no "(17) missing walked candidate did not produce CANNOT-RUN"
+
+    sed 's/^WALKED_CANDIDATE_CM051=.*/WALKED_CANDIDATE_CM051=main/' "$d/abandoned.env" > "$d/abandoned-invalid.env"
+    cp "$d/abandoned-invalid.env" "$ABANDONED_REPO/cuts/v1.0.136/cut.env"
+    ( run_gate "$ABANDONED_REPO" "v1.0.136" "HEAD" ) >/dev/null 2>&1
+    [ $? -eq 2 ] && ok "(18) a movable candidate name is CANNOT-RUN; the record needs a full SHA" \
+                 || no "(18) movable candidate name did not produce CANNOT-RUN"
+
+    ABANDONED_CURRENT="$(cd "$ABANDONED_REPO" && git rev-parse HEAD)"
+    sed "s/^WALKED_CANDIDATE_CM051=.*/WALKED_CANDIDATE_CM051=${ABANDONED_CURRENT}/" "$d/abandoned.env" > "$d/abandoned-wrong.env"
+    cp "$d/abandoned-wrong.env" "$ABANDONED_REPO/cuts/v1.0.136/cut.env"
+    ( run_gate "$ABANDONED_REPO" "v1.0.136" "HEAD" ) > "$d/abandoned-wrong.out" 2>&1; rcaw=$?
+    [ "$rcaw" -eq 1 ] && ok "(19) a walked candidate whose installer differs from the pin is still RED" \
+                      || no "(19) wrong abandoned candidate gave exit ${rcaw}, expected red 1"
+    grep -q 'Never re-point an abandoned record' "$d/abandoned-wrong.out" \
+        && ok "(19b) the abandoned red never advises falsifying the historical pin" \
+        || no "(19b) abandoned red gave active-cut repair advice"
 
     echo
     echo "=== $p passed / $f failed ==="
