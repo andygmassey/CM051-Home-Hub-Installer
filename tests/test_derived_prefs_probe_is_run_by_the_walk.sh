@@ -13,6 +13,10 @@
 #       arm is ok, the chat arm CANNOT-RUN (no assistant here), never a pass
 #   S4  the runner lists the probe (it is in the glob)
 #
+# The fake Hub serves its synthetic L1/L2 item only when the real probe declares
+# X-Ostler-Destination: owner_own_brief. An undeclared request gets the same
+# degraded-empty shape as the privacy gate gives an unknown destination.
+#
 # On main's harness the probe does not exist: --only matches no probe and the
 # runner prints FATAL, so S1..S3 cannot even run (that is the red).
 #
@@ -43,7 +47,8 @@ class H(http.server.BaseHTTPRequestHandler):
         items = [] if mode == "empty" or (mode == "late" and H.n <= 2) else \
             [{"dimension": "media.film.genre", "label": "science fiction",
               "strength": 0.7, "confidence": 0.8, "because": ["Synthetic Film"]}]
-        body = json.dumps({"items": items, "degraded": False}).encode()
+        declared = self.headers.get("X-Ostler-Destination") == "owner_own_brief"
+        body = json.dumps({"items": items if declared else [], "degraded": not declared}).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
 http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PYEOF

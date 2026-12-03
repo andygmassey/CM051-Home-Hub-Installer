@@ -403,13 +403,13 @@ def _derive_until_pass(prev, budget, total, kick=None, wait=None, clock=time.tim
 
     ran, st = wait(prev, budget)
     while not ran and clock() < end:
-        if st.get("outcome") in ("deferred", "yielded") and (not since or not st.get("ts") or fresh(st)):
+        if st.get("outcome") in ("deferred", "yielded") and (not since or fresh(st)):
             nap(float(os.environ.get("OSTLER_SMARTPREFS_REKICK_PAUSE_S", "30")))
             if kick()[0] != 0:
                 break
             if since:
                 since = now_iso()
-        elif since and st.get("ts") and not fresh(st):
+        elif since and (not st.get("ts") or not fresh(st)):
             pass      # no tick has reported since the kick: keep waiting, do not kill a pass in flight
         else:
             break
@@ -604,8 +604,10 @@ def _route(tier=None):
     # limit well above any derived node count (312 on the v1.0.121 box; the route
     # ranks by round-robin THEN cuts, so limit=200 hid a rank-186 dislike).
     q = "limit=%d&min_confidence=0" % ROUTE_LIMIT + ("&tier=%s" % tier if tier else "")
-    code, body, err = _http("GET", HUB + "/api/v1/preferences/derived?" + q, None,
-                            {"Authorization": "Bearer " + tok} if tok else {})
+    headers = {"X-Ostler-Destination": "owner_own_brief"}
+    if tok:
+        headers["Authorization"] = "Bearer " + tok
+    code, body, err = _http("GET", HUB + "/api/v1/preferences/derived?" + q, None, headers)
     return code, body, err
 
 
