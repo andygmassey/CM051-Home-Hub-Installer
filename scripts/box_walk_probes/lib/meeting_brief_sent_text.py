@@ -292,6 +292,15 @@ def store_update(oxi_update_url, sparql, timeout=30):
         return r.read()
 
 
+def forward_hub_get(open_url, hub, path, incoming_headers, token):
+    """Forward a composer GET without discarding its privacy destination."""
+    headers = {"Authorization": "Bearer " + token}
+    destination = incoming_headers.get("X-Ostler-Destination")
+    if destination:
+        headers["X-Ostler-Destination"] = destination
+    return open_url(hub + path, headers=headers)
+
+
 def box():
     import subprocess
     import threading
@@ -394,7 +403,7 @@ def box():
                 if self.path.startswith("/api/v1/meeting/upcoming"):
                     return self._send(200, json.dumps({"meetings": meetings, "within_minutes": 20, "count": 3}).encode())
                 try:
-                    r = open_url(hub + self.path, headers=auth)
+                    r = forward_hub_get(open_url, hub, self.path, self.headers, token)
                     return self._send(r.status, r.read())
                 except urllib.error.HTTPError as e:
                     return self._send(e.code, e.read())
