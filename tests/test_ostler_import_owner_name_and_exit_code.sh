@@ -25,6 +25,10 @@
 #    stray folder cannot fail the import". 3 from that step is now non-fatal;
 #    any other non-zero from any step still fails the run.
 #
+# 3. THE POST-IMPORT DERIVE KICK MUST BYPASS THE RETRY CADENCE ONCE. The real
+#    import-finish path must write both the existing after-import mark and the
+#    existing derive-preferences.kick one-shot mark before it kicks the agent.
+#
 # RUNTIME: the heredoc is carved out of install.sh and run against recording
 # stubs for the three legs. Synthetic data only.
 
@@ -100,6 +104,15 @@ rc=$(run env STUB_P1_RC=1 STUB_P3_RC=3 "$IMP" "$WORK/drop")
 arm "MUST-FAIL: P1 fails and P3 says unknown format: the run still fails" "$([ "$rc" != 0 ] && echo 0 || echo 1)" "rc=$rc"
 rc=$(run env STUB_P1_RC=1 STUB_P3_RC=3 "$IMP" "$WORK/drop")
 arm "and that failure is P1's code, not P3's 3" "$([ "$rc" = 1 ] && echo 0 || echo 1)" "rc=$rc"
+
+echo "3. the real import-finish path writes both derive marks"
+rm -f "$O/state/derive-preferences.after-import" "$O/state/derive-preferences.kick"
+rc=$(run "$IMP" "$WORK/drop")
+arm "the real generated ostler-import completes" "$([ "$rc" = 0 ] && echo 0 || echo 1)" "rc=$rc"
+[ -f "$O/state/derive-preferences.after-import" ]
+arm "the existing after-import mark is written" $? "mark missing"
+[ -f "$O/state/derive-preferences.kick" ]
+arm "the existing one-shot cadence-bypass mark is written" $? "mark missing"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
