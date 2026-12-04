@@ -2465,3 +2465,14 @@ Where: vendor/cm041/assistant_api/ical-server.py. New module-level _TIMELINE_SEN
 Not byte-identical to CM041 #315: the vendored api_timeline takes before/after paging arguments that CM041 main does not, so the cap call carries newest_first=not forward. The three helper functions are identical text.
 
 Why: the 135 walk showed an empty timeline when the meeting query timed out. Its error had no date and the cap dropped it; photo days also filled the cap. DEBT corrected: no notice entry is inserted; the test asserts the separate degraded key and that no `"type": "notice"` entry exists (a notice is not an event with a source). Test: vendor/cm041/assistant_api/tests/test_timeline_degraded_and_per_source_cap.py (6 pass; plain-slice mutant red).
+
+
+## v1.0.137 Timeline meeting page (2026-12-03)
+
+Tree: `cm041/assistant_api`. Pin HELD.
+
+The Mini measurement found the meetings leg timed out at 30.008 seconds while photos took 3.825 seconds and conversations 0.107 seconds. The shipped client timed out at 8.017 seconds. Meetings were the dominant leg.
+
+`_timeline_from_graph` now selects the limited, ordered meeting page in a subquery before joining attendees and meeting or attendee privacy levels. The outer `GROUP_CONCAT` work therefore covers only the selected meeting page. Privacy decisions, fail-closed handling, row shape, ordering, limits and exclusive date-window behaviour are unchanged. No timeout, retry, gateway, photos or conversations behaviour changes.
+
+Proof: `tests/test_vendored_timeline_outbound_l3.py` adds real-rdflib paging regressions and a deterministic performance-shape control that requires the page subquery to contain the date filters, ordering and limit before attendee or privacy joins. The old unbounded query goes red on that control. The focused suites pass: 16 Timeline unit tests, 20 privacy/digest tests, six degraded-source tests, and the Timeline source-contract script.
