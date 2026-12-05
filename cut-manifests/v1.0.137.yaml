@@ -1,12 +1,12 @@
 # cut-manifests/v1.0.137.yaml
 # v1.0.137 (ORM-137, 5 Dec 2026): CARRIED from cut-manifests/v1.0.136.yaml (main 22398f40). Version key changed.
 # v1.0.137 = CM051 main 22398f40 (the signed launch-repair payload, mailbox/WALK_FAILURE_AUDIT_AND_V1.0.137_
-# LAUNCH_MANIFEST.md, Andy-approved 2026-11-23) plus the hub-v0.5.46 repin and the cut commits. Hub pin MOVED to
+# LAUNCH_MANIFEST.md, owner-approved 2026-11-23) plus the hub-v0.5.46 repin and the cut commits. Hub pin MOVED to
 # hub-v0.5.46: daemon tarball 7d523a77 (fresh signed build, run 47521219726), hub-app tarball cc9b6aca (signed
 # local build at exact OA source a23cb159, OA #777); evidence mailbox/HUB_V0.5.46_SIGNING_EVIDENCE.md. The OA
 # source base 3350359a9c107b30c677af19f1a76eb875a6f91c and the release SHA a23cb159ca6c8c19abfd374b3f3e7e52d4984ac1
 # are recorded separately, and HR015 source base c7433885a09e8f79f41fcb6a6296c892b357a0a0, per the 137 brief.
-# v1.0.136 was ABANDONED as a tag target (its walk FAILED; Andy 2026-11-23); cut/v1.0.136 and #3645 are untouched.
+# v1.0.136 was ABANDONED as a tag target (its walk FAILED; the owner 2026-11-23); cut/v1.0.136 and #3645 are untouched.
 # NO verdict_137 is written: per-cut rulings are KArchie's.
 # ============================================================================
 # cut-manifests/v1.0.136.yaml
@@ -244,10 +244,10 @@
 
 version: v1.0.137
 description: |
-  v1.0.137 SCOPE (signed manifest, Andy 2026-11-23; ORM-137 2026-12-05): the launch-repair payload of
+  v1.0.137 SCOPE (signed manifest, the owner 2026-11-23; ORM-137 2026-12-05): the launch-repair payload of
   mailbox/WALK_FAILURE_AUDIT_AND_V1.0.137_LAUNCH_MANIFEST.md sections 2 to 5 as merged to CM051 main 22398f40,
   plus ONLY the hub-v0.5.46 repin (daemon 7d523a77, hub app cc9b6aca, OA source a23cb159) and the cut commits.
-  R03 Derived preferences is EXCLUDED (v1.0.138, Andy 2026-11-23); the derived-preferences launch-failure,
+  R03 Derived preferences is EXCLUDED (v1.0.138, the owner 2026-11-23); the derived-preferences launch-failure,
   privacy and digest repairs of section 2 remain in scope. Every IN change carries an OS003 BOM/capability row
   with old-zero/new-positive evidence at its real merge SHA; no unmerged PR head is landed evidence. The 136
   canonical and archived walk records are preserved unchanged.
