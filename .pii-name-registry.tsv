@@ -2500,3 +2500,4 @@ phrase	people circles	product feature name: the daemon People Circles feature (o
 phrase	app intents	product feature name: the CM031 App Intents shortcuts (Ask Ostler, Who is, Today, Note). Two capitalised words, no person.
 phrase	ask ostler	product surface name: the Ask Ostler shortcut title in the CM031 App Intents PR. No person.
 phrase	hub home	probe fixture name: the Hub Home setup-card walk probe. Two capitalised words, no person.
+phrase	example ventures	synthetic example organisation in the CM048 enrichment prompt examples (grafted from CM048 main 2026-12-05). No person.
