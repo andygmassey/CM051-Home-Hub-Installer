@@ -2501,3 +2501,4 @@ phrase	app intents	product feature name: the CM031 App Intents shortcuts (Ask Os
 phrase	ask ostler	product surface name: the Ask Ostler shortcut title in the CM031 App Intents PR. No person.
 phrase	hub home	probe fixture name: the Hub Home setup-card walk probe. Two capitalised words, no person.
 phrase	example ventures	synthetic example organisation in the CM048 enrichment prompt examples (grafted from CM048 main 2026-12-05). No person.
+skip	vendor/divergences/LICENSES.patch	VERBATIM PUBLIC LICENCE TEXTS ONLY: AGPL-3.0 and the searxng/vane NOTICE files, byte-identical to what ships in vendor/LICENSES (whose originals pass via the legacy baseline rows). The 64 pairs are licence prose and project names, no person. Recorded 2026-12-06 (ORM-137).
