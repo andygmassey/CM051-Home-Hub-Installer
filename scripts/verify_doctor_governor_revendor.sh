@@ -72,10 +72,64 @@ grep -q 'def build_env_map' "$AGENT/config_panel.py" 2>/dev/null \
   && ok "config-env-bridge (build_env_map) present (from #282)" \
   || bad "config-env-bridge MISSING -- #282 config_panel not adopted"
 
-# 5. doctor.patch must still carry the vendor-only new-file hunk
-grep -q 'daemon_cron.py' "$PATCH" 2>/dev/null \
-  && ok "doctor.patch still references daemon_cron.py new-file hunk" \
-  || bad "doctor.patch no longer carries daemon_cron.py -- it will vanish on next full sync"
+# 5. daemon_cron.py must be protected against a blind sync. TWO ARMS
+# (KArchie 2026-12-06T11:21Z): (a) RECORDED-PATCH: doctor.patch carries the
+# new-file hunk (the pre-upstream era); (b) NATIVE-AT-PIN: HR015 #1588
+# upstreamed the file, so a sync from the pin preserves it -- provable
+# offline by the vendored copy matching the digest of the upstream blob
+# recorded here at the re-pin (DAEMON_CRON_UPSTREAM_SHA256, move it with
+# each re-pin like the entrypoint fixture; the STRICT vendor gate proves
+# vendored == source at the pin with the source present). When NEITHER arm
+# holds the file is vendor-only and unprotected: RED, the original failure
+# this check exists for. GOV_GUARD_SELFTEST=1 exercises all three arms.
+DAEMON_CRON_UPSTREAM_SHA256="3b67d770b5144799f31522ae4e8714b87fd7b04bb9908a6a2402b61950d0d6e2"
+
+gov_check5() { # gov_check5 <agent_dir> <patch_file> -> 0 protected / 1 unprotected, verdict on stdout
+  local agent="$1" patch="$2" f="$1/daemon_cron.py"
+  if grep -q 'daemon_cron.py' "$patch" 2>/dev/null; then
+    echo "ok   daemon_cron.py protected: doctor.patch records it (recorded-patch arm)"
+    return 0
+  fi
+  if [ -s "$f" ] && [ "$(shasum -a 256 "$f" | awk '{print $1}')" = "$DAEMON_CRON_UPSTREAM_SHA256" ]; then
+    echo "ok   daemon_cron.py protected: vendored copy is byte-identical to the upstream blob at the pin (native-at-pin arm, HR015 #1588)"
+    return 0
+  fi
+  echo "FAIL daemon_cron.py UNPROTECTED: no patch hunk and no upstream-identical vendored copy -- a blind sync strips it"
+  return 1
+}
+
+if [ "${GOV_GUARD_SELFTEST:-0}" = "1" ]; then
+  st="$(mktemp -d)"; trap 'rm -rf "$st"' EXIT
+  mkdir -p "$st/agent"
+  : > "$st/empty.patch"
+  printf 'x\n' > "$st/agent/daemon_cron.py"
+  rc=0
+  # arm (a): patch records it
+  printf -- '--- /dev/null\n+++ b/agent/daemon_cron.py\n' > "$st/rec.patch"
+  gov_check5 "$st/agent" "$st/rec.patch" | grep -q '^ok ' || { echo "SELFTEST FAIL: recorded-patch arm did not protect"; rc=1; }
+  # arm (b): vendored copy matches the upstream digest
+  cp "$AGENT/daemon_cron.py" "$st/agent/daemon_cron.py" 2>/dev/null || true
+  if [ -s "$st/agent/daemon_cron.py" ]; then
+    gov_check5 "$st/agent" "$st/empty.patch" | grep -q '^ok ' || { echo "SELFTEST FAIL: native-at-pin arm did not protect"; rc=1; }
+  else
+    echo "SELFTEST CANNOT-RUN: no vendored daemon_cron.py to exercise the native arm"; rc=1
+  fi
+  # negative control: total absence stays RED. Capture FIRST, then grep:
+  # under pipefail, `if fn | grep -q` reads the function's rc 1 as false even
+  # when the FAIL line matched (the inversion class this repo ratchets).
+  rm -f "$st/agent/daemon_cron.py"
+  negout="$(gov_check5 "$st/agent" "$st/empty.patch" || true)"
+  if printf '%s\n' "$negout" | grep -q '^FAIL '; then
+    echo "ok   SELFTEST: total absence is RED (negative control)"
+  else
+    echo "SELFTEST FAIL: total absence did NOT go red"; rc=1
+  fi
+  [ "$rc" = "0" ] && echo "SELFTEST PASS: both arms protect, absence is RED"
+  exit "$rc"
+fi
+
+gov_check5 "$AGENT" "$PATCH" | sed 's/^/  /'
+gov_check5 "$AGENT" "$PATCH" >/dev/null 2>&1 || fail=1
 
 say ""
 if [ "$fail" -ne 0 ]; then
