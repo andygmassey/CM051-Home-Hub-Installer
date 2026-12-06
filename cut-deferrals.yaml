@@ -39,8 +39,8 @@ pr_exemptions:
   # these rows. No wildcard, no repository-wide exemption.
   # -------------------------------------------------------------------------
   - ref: "ostler-assistant#770"
-    reason: "AM ruling 2026-12-06 (AM): owner KAesop; dated deferral, do not merge mid-cut. Standing rule against dependency changes mid-cut; undici 7.29.0 to 7.30.3 is not connected to any 137 repair. Post-tag merge as routine dependency maintenance after its own CI, ahead of other dependency work as the oldest waiting item. Title: chore(deps): bump undici from 7.29.0 to 7.30.3 in /web"
-    review_by: 2026-12-18
+    reason: "AM ruling 2026-12-06 (AM): owner web-deps-owner; dated deferral, do not merge mid-cut. Standing rule against dependency changes mid-cut; undici 7.29.0 to 7.30.3 release notes disclose HIGH and MEDIUM security fixes. Disposition: post-137 owner merge review after refresh. Title: chore(deps): bump undici from 7.29.0 to 7.30.3 in /web"
+    review_by: 2026-12-07
   - ref: "CM051-Home-Hub-Installer#3645"
     reason: "AM batch approval 2026-12-05 (AM; class summary mailbox/V1.0.137_PR_AGE_CLASS_SUMMARY_2026-12-05.md): owner KAesop; ready title; merge or close by expiry. Title: cut(v1.0.136): 136 cut-open, DO NOT MERGE"
     review_by: 2026-12-18
