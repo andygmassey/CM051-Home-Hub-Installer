@@ -106,11 +106,13 @@ if [ "${GOV_GUARD_SELFTEST:-0}" = "1" ]; then
   rc=0
   # arm (a): patch records it
   printf -- '--- /dev/null\n+++ b/agent/daemon_cron.py\n' > "$st/rec.patch"
-  gov_check5 "$st/agent" "$st/rec.patch" | grep -q '^ok ' || { echo "SELFTEST FAIL: recorded-patch arm did not protect"; rc=1; }
+  aout="$(gov_check5 "$st/agent" "$st/rec.patch" || true)"
+  grep -q '^ok ' <<< "$aout" || { echo "SELFTEST FAIL: recorded-patch arm did not protect"; rc=1; }
   # arm (b): vendored copy matches the upstream digest
   cp "$AGENT/daemon_cron.py" "$st/agent/daemon_cron.py" 2>/dev/null || true
   if [ -s "$st/agent/daemon_cron.py" ]; then
-    gov_check5 "$st/agent" "$st/empty.patch" | grep -q '^ok ' || { echo "SELFTEST FAIL: native-at-pin arm did not protect"; rc=1; }
+    bout="$(gov_check5 "$st/agent" "$st/empty.patch" || true)"
+    grep -q '^ok ' <<< "$bout" || { echo "SELFTEST FAIL: native-at-pin arm did not protect"; rc=1; }
   else
     echo "SELFTEST CANNOT-RUN: no vendored daemon_cron.py to exercise the native arm"; rc=1
   fi
@@ -119,7 +121,7 @@ if [ "${GOV_GUARD_SELFTEST:-0}" = "1" ]; then
   # when the FAIL line matched (the inversion class this repo ratchets).
   rm -f "$st/agent/daemon_cron.py"
   negout="$(gov_check5 "$st/agent" "$st/empty.patch" || true)"
-  if printf '%s\n' "$negout" | grep -q '^FAIL '; then
+  if grep -q '^FAIL ' <<< "$negout"; then
     echo "ok   SELFTEST: total absence is RED (negative control)"
   else
     echo "SELFTEST FAIL: total absence did NOT go red"; rc=1
