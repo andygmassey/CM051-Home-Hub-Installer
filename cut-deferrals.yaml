@@ -2266,6 +2266,9 @@ pr_exemptions:
     review_by: 2026-09-24
 
 deferrals:
+  - ref: "CM051:fix/hung-slot-test-cleanup"
+    reason: "AM ruling 2026-12-06 (AM): individual evidenced branch deferral for CLOSED-UNMERGED PR #3106 at 3a882e606e449e461f8f9e2ea964f95eb15ca9d5, test: hung-slot test no longer orphans CPU burners. Test-only cleanup, no product code, not needed by any 137 repair. Owner KAesop; review_by 2026-12-18. Post-tag evaluate the fix on its evidence and revive or delete with Andy's ruling."
+    until_cut: "v1.0.138"
   - ref: "CM051:archive/people-exact-identifier-merge"
     reason: "superseded by #3217. ORM 2026-10-29, v1.0.119, Archie ruling (via Aesop) on check-orphans: tip 29157827 (a commit of merged #2928) pushed from local-only to archive/ and the local branch removed; the merge journal it touched was rewritten by #3217 (477b5e3e). RENUMBERED 2026-10-29: until v1.0.121 (was v1.0.120), because v1.0.120 is v1.0.119 relabelled after a cut-machinery failure; no new scope. VERDICT-122 (Archie 2026-11-02): RE-EXEMPT-122, final, expires v1.0.123 (Archie 2026-11-02). Reason restated: INTERNAL: archived ref superseded by #3217; no content needed"
     until_cut: "v1.0.122"
