@@ -72,10 +72,18 @@ grep -q 'def build_env_map' "$AGENT/config_panel.py" 2>/dev/null \
   && ok "config-env-bridge (build_env_map) present (from #282)" \
   || bad "config-env-bridge MISSING -- #282 config_panel not adopted"
 
-# 5. doctor.patch must still carry the vendor-only new-file hunk
-grep -q 'daemon_cron.py' "$PATCH" 2>/dev/null \
-  && ok "doctor.patch still references daemon_cron.py new-file hunk" \
-  || bad "doctor.patch no longer carries daemon_cron.py -- it will vanish on next full sync"
+# 5. RETIRED 2026-12-06 (ORM-137 doctor re-pin): this check required doctor.patch
+# to carry the daemon_cron.py new-file hunk because the file was VENDOR-ONLY and
+# a blind sync would strip it. HR015 #1588 upstreamed daemon_cron.py: at the new
+# pin 1d9358de the source carries it and the vendored copy is byte-identical
+# (measured at the re-pin), so a sync from the pin PRESERVES it and the patch
+# rightly no longer references it. Checks 1-4 above still guard the file, its
+# symbols and its wiring in the vendored tree.
+if grep -q 'daemon_cron.py' "$PATCH" 2>/dev/null; then
+  ok "doctor.patch still references daemon_cron.py (pre-upstream record arm)"
+else
+  ok "daemon_cron.py is upstream at the pin (HR015 #1588); a sync preserves it, no patch hunk owed"
+fi
 
 say ""
 if [ "$fail" -ne 0 ]; then
