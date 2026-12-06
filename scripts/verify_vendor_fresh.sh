@@ -335,6 +335,47 @@ while IFS= read -r tree; do
         continue
     fi
 
+    # Declared vendor-only files (KArchie 2026-12-06T01:03Z, the LICENSES
+    # route): the row's vendor_only_sha256 field lists exact path=sha256
+    # pairs. Each is verified by digest HERE and excluded from the drift diff
+    # by _vd_excluded, so verbatim public text is pinned without embedding a
+    # copy of it in a committed patch. FAIL CLOSED all three ways: a missing
+    # file, a digest mismatch, or the path appearing in the materialised
+    # source at the pin (a stale declaration hiding real drift) is RED.
+    VLIB_VENDOR_ONLY_PATHS=""
+    vo="$(vlib_field "$tree" vendor_only_sha256)"
+    if [ -n "$vo" ]; then
+        vo_ok=1
+        for pair in $vo; do
+            vp="${pair%%=*}"
+            vh="${pair#*=}"
+            if [ ! -f "$abs_vendor/$vp" ]; then
+                echo "FAIL  $tree -- declared vendor-only file missing: $vp" >&2
+                vo_ok=0
+                continue
+            fi
+            actual="$(shasum -a 256 "$abs_vendor/$vp" | awk '{print $1}')"
+            if [ "$actual" != "$vh" ]; then
+                echo "FAIL  $tree -- vendor-only digest mismatch: $vp" >&2
+                vo_ok=0
+                continue
+            fi
+            if [ -f "$tmp/$vp" ]; then
+                echo "FAIL  $tree -- declared vendor-only file exists in source at the pin: $vp (re-pin instead)" >&2
+                vo_ok=0
+                continue
+            fi
+            VLIB_VENDOR_ONLY_PATHS="${VLIB_VENDOR_ONLY_PATHS}${vp}
+"
+        done
+        if [ "$vo_ok" != "1" ]; then
+            fail=$((fail + 1))
+            rm -rf "$tmp"
+            continue
+        fi
+        export VLIB_VENDOR_ONLY_PATHS
+    fi
+
     # Compare ONLY files present in BOTH source@sha+patch and the vendored
     # tree. Source-only files (tests/, un-vendored src/) and vendor-only files
     # (grafts) are out of scope -- "stale" means a shared file has drifted.

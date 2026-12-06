@@ -673,6 +673,11 @@ def _is_retryable(exc: Exception) -> bool:
     if isinstance(exc, EnrichmentBudgetExceeded):
         return False
 
+    # A missing module (or a bad import) is a deploy defect: no retry
+    # can make it appear. Classed permanent before the OSError/unknown
+    # fall-through, so a broken install fails fast instead of sleeping.
+    if isinstance(exc, ImportError):
+        return False
     if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
         return True
     if isinstance(exc, httpx.TimeoutException):
@@ -690,6 +695,31 @@ def _is_retryable(exc: Exception) -> bool:
     return True
 
 
+def _missing_module(exc: BaseException) -> str | None:
+    """The top-level module a permanent ImportError could not find, else None.
+
+    Prefers ``exc.name`` (set by the import system); falls back to the
+    message, because some raisers construct ModuleNotFoundError without it.
+    """
+    if not isinstance(exc, ImportError):
+        return None
+    if exc.name:
+        return exc.name.split(".")[0]
+    import re
+
+    m = re.search(r"No module named '([^'.]+)", str(exc))
+    return m.group(1) if m else None
+
+
+def _backoff_sleep(seconds: float) -> None:
+    """The retry backoff's only sleep. A module-level seam: a test that
+    reaches a transient failure replaces this, so no test can sit in a
+    real 30s/60s backoff."""
+    import time
+
+    time.sleep(seconds)
+
+
 def _run_step(
     state_dir: Path,
     state: PipelineState,
@@ -704,7 +734,6 @@ def _run_step(
 
     Backoff: 30s, 60s, 120s (base * 2^attempt).
     """
-    import time
     import traceback
 
     for attempt in range(1, MAX_RETRIES + 1):
@@ -731,7 +760,7 @@ def _run_step(
                     f"{'PERMANENT' if not retryable else 'EXHAUSTED'}: "
                     f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
                 )
-                state.fail(step, reason)
+                state.fail(step, reason, module=_missing_module(exc))
                 _save_state(state_dir, state)
                 if _is_sink_unreachable(exc):
                     raise SinkUnavailableError(
@@ -746,7 +775,7 @@ def _run_step(
 
             delay = BASE_DELAY_SECONDS * (2 ** (attempt - 1))
             logger.info("Retrying step %s in %ds...", step, delay)
-            time.sleep(delay)
+            _backoff_sleep(delay)
 
 
 # ── Step 00: raw transcript ─────────────────────────────────────────
@@ -2965,6 +2994,14 @@ def _step_bundle(
             timeout=600.0,
         )
         write_json(bundle_json_path, extraction.to_dict())
+
+    # The done state of each todo comes from the enrichment's Action items
+    # table, so a todo the conversation closed never reaches the Reminders
+    # push gate as "extracted". Applied on every run (cached or fresh) so a
+    # resumed run sees the same statuses.
+    extraction = _bundle_extractor.apply_enrichment_status(
+        extraction, enrichment_md
+    )
 
     # ── Sub-step A2: topic bridge (graph) ──────────────────────────
     # The extraction's topics become pwg:ConversationTopic /
