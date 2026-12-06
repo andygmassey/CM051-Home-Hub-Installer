@@ -642,7 +642,7 @@ owner = "archie"
 vendor_path      = "vendor/doctor"
 source_repo      = "$HR015/doctor"
 source_path      = "."
-  pinned_sha = "1d9358de7865484a1790cce7b7cd17ec931322f7"  # 2026-12-06 (ORM-137, KArchie 01:03Z + 03:18Z route): RE-PIN b0b38310 -> 1d9358de (HR015 main: the #1588 source reconciliation + the #1608 comment scrub).
+  pinned_sha = "55c2ce77f451fca3014b19ce5d1de2e964a0ae12"  # 2026-12-06 (ORM-137, KArchie 01:03Z + 03:18Z + 11:21Z route): RE-PIN b0b38310 -> 55c2ce77 (HR015 main: the #1588 source reconciliation, the #1608 comment scrub, and the #1609 product-phrase reword; #1609 was squash-merged, its tree byte-identical to the CLEARED head f089484f for doctor/, diff 0).
   divergence_patch = "vendor/divergences/doctor.patch"
   # CM051 #2219, set 2026-09-23. THIS TREE IS NOT A MIRROR AND MUST NOT BE
   # TREATED AS ONE. vendor/doctor carries a whole customer-facing panel that
