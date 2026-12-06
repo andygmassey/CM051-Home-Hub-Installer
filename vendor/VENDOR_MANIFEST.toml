@@ -712,10 +712,11 @@ vendor_path      = "vendor/LICENSES"
 source_repo      = "$HR015/LICENSES"
 source_path      = "."
 pinned_sha       = "86ca22223def9fd1f6af894825ec83ed4119a68e"  # 2026-10-17 (Archie, v1.0.108): RE-PINNED from 1bb0a0db, NO CONTENT CHANGE. 1bb0a0db is off main (gate: delta-DIVERGED); the path tree hash is identical at both refs (gh contents API), control SHIPPING_LEDGER.yaml differs between them.
-divergence_patch = "vendor/divergences/LICENSES.patch"  # 2026-12-06 (ORM-137): records the vendor-only AGPL-3.0.txt and the searxng/vane NOTICE entries; reconstruction from source@86ca2222 + patch proven exact.
+divergence_patch = ""
+vendor_only_sha256 = "AGPL-3.0.txt=57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6 NOTICES/searxng/NOTICE=021605a8241133e34e2227d1ee87002049d0e37857434a47a31dcad8820ee15d NOTICES/searxng/SOURCE.txt=d8abc74d027ddce2e1dd581330a1f5a86a453186e676e9aa930eaad1da3da34b NOTICES/vane/LICENSE=d76e1037fdcc8ab04db9e8ffcfe6104effc513cd7530401f8f45e98941822ba6 NOTICES/vane/SOURCE.txt=a312ba5c4f34dc9f2ecc7da7c88e02d9317783beac79070d2d3c5e05b4f19a80"  # 2026-12-06 (ORM-137, KArchie 2026-12-06T01:03Z route): the vendored AGPL-3.0 text and the searxng/vane NOTICE files exist only here; they are pinned by digest (verified by verify_vendor_fresh before the drift diff, which excludes exactly these paths) instead of embedding verbatim licence text in a committed patch. FAIL CLOSED: a missing file, a digest mismatch, or the path appearing in source at the pin is RED.
 exclude          = ["__pycache__/"]
 verify           = "full"
-note             = "Was byte-identical to source; since the AGPL-3.0.txt and searxng/vane NOTICE additions the divergence is recorded in vendor/divergences/LICENSES.patch (2026-12-06, reconstruction proven)."
+note             = "Was byte-identical to source; the vendor-only AGPL-3.0.txt and searxng/vane NOTICE additions are now pinned by the vendor_only_sha256 digests above (2026-12-06, KArchie 01:03Z route: no licence text in any committed patch, digest-verified at gate time)."
 
 # ---- Trees that cannot be SHA-verified (recorded for provenance) ---------
 
