@@ -2500,3 +2500,6 @@ phrase	people circles	product feature name: the daemon People Circles feature (o
 phrase	app intents	product feature name: the CM031 App Intents shortcuts (Ask Ostler, Who is, Today, Note). Two capitalised words, no person.
 phrase	ask ostler	product surface name: the Ask Ostler shortcut title in the CM031 App Intents PR. No person.
 phrase	hub home	probe fixture name: the Hub Home setup-card walk probe. Two capitalised words, no person.
+phrase	doctor config	product surface: the generated-config header comment written by the Doctor config panel, recorded verbatim in the doctor divergence record. No person.
+phrase	mac doctor	sentence fragment "the same Mac Doctor runs on" in shipped Doctor prose: the Mac the Doctor app runs on. No person.
+phrase	personal wikipedia	product copy: the user-facing status line for the wiki materialisation feature, shipped in source and vendor. No person.
