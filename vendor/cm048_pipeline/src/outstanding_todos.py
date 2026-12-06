@@ -721,11 +721,6 @@ def _attributed_to_someone_else(cell: str, owner_display: str, participants: lis
                 return True
     return False
 
-    owner_display: str = "",
-    participants: list[dict] | None = None,
-
-
-
 
 def detect_status(
     action_cell: str,
