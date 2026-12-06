@@ -108,6 +108,55 @@ def _email_export_reason(
     return None
 
 
+# --------------------------------------------------------------------------
+# PERSON-AUTHORED TEXT GUARD
+#
+# A CSV whose header names a PERSON and whose subject is a free-text column is
+# prose written by or about that person: a LinkedIn recommendation, a
+# testimonial, a review. It is never a list of the owner's tastes.
+#
+# Measured on the owner's console walk of v1.0.107 candidate #28: the Front Page
+# hunch card showed a LinkedIn recommendation, filed under MUSIC. LinkedIn's
+# Recommendations_Given.csv / Recommendations_Received.csv carry
+# First Name,Last Name,Company,Job Title,Text,... ; nothing claims them before
+# this fallback, "Text" maps to the subject, a short recommendation passes the
+# 12-word filter ceiling, and _infer_category keyword-matches the prose
+# ("keeps every project on track" -> music).
+#
+# The gate is on the header SHAPE, not on the LinkedIn file name, so any
+# person-authored prose export is refused, whatever the platform.
+# --------------------------------------------------------------------------
+
+_PERSON_NAME_HEADERS = frozenset({
+    "first name", "last name", "full name",
+    "first_name", "last_name", "full_name",
+    "firstname", "lastname", "fullname",
+    "given name", "family name", "given_name", "family_name",
+})
+
+# Subject aliases that hold free prose rather than the name of a thing.
+_PROSE_SUBJECT_COLUMNS = frozenset({"text", "content", "description", "value"})
+
+
+def _person_authored_text_reason(
+    fieldnames: Sequence[str],
+    subject_col: Optional[str],
+) -> Optional[str]:
+    """Return why this CSV is person-authored prose, or None if it may be
+    ingested. Never quotes a row back: the text is someone else's words."""
+    headers = {(f or "").strip().lower() for f in fieldnames}
+    names = sorted(headers & _PERSON_NAME_HEADERS)
+    if not names:
+        return None
+    if (subject_col or "").strip().lower() not in _PROSE_SUBJECT_COLUMNS:
+        return None
+    return (
+        f"carries person columns ({', '.join(names)}) and takes its subject "
+        f"from free text ({subject_col}): text written by or about a person "
+        "is not a preference"
+    )
+
+
 class CSVParser(BaseParser):
     """
     Generic CSV parser for preference data.
@@ -208,7 +257,7 @@ class CSVParser(BaseParser):
         text = (subject or "").lower()
         for category, keywords in self.SUBJECT_CATEGORY_KEYWORDS.items():
             for kw in keywords:
-                # WORD BOUNDARY, not `kw in text`. Measured 2026-08-18 on Andy's
+                # WORD BOUNDARY, not `kw in text`. Measured 2026-08-18 on the owner's
                 # v1.0.35 box: substring matching put 12 of 12 ordinary business
                 # subjects in a media category. "Technology" contains "techno"
                 # (-> music), "bandwidth" and "husband" contain "band", "capacity"
@@ -278,6 +327,8 @@ class CSVParser(BaseParser):
         subjects = [(r.get(subject_col) or "").strip() for r in rows]
 
         reason = _email_export_reason(fieldnames, subjects)
+        if reason is None:
+            reason = _person_authored_text_reason(fieldnames, subject_col)
         if reason is not None:
             logger.warning(
                 "REFUSED %s: %s. Ingested 0 of %d rows. "

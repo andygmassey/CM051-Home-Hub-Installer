@@ -50,6 +50,16 @@ next writer run, this module reads that status and flips the
 in-memory ``Todo.status`` to ``"pushed-to-reminders"`` so the
 re-rendered ``todos.md`` reflects reality and the CM044 wiki
 "Reminders" pill shows the right state.
+
+Assistant-suggested rows (owner thumbs-up on a suggested todo):
+The assistant (ostler-assistant ``Db::insert_pending``) also INSERTs
+``status='pending'`` rows of its own, with ``source_session_id`` of the
+form ``assistant-suggested:<channel>`` and ``todo_id`` of the form
+``<channel>:<message id>``. They share the table and the watcher drain
+path but never collide with this writer's keys (a conversation's
+``source_session_id`` / ``make_todo_id``), and this writer only ever
+touches rows for the todos of the bundle it is processing, so it leaves
+them alone. ``test_assistant_suggested_rows_are_left_untouched`` pins that.
 """
 from __future__ import annotations
 
@@ -83,6 +93,15 @@ STATUS_PENDING = "pending"
 STATUS_PUSHED = "pushed"
 STATUS_SKIPPED = "skipped"
 STATUS_FAILED = "failed"
+# Completed is the terminal "the commitment was kept" state. The
+# assistant-side EventKit sweep records it (via ``mark_completed``)
+# when it observes the pushed EKReminder flipped to completed, along
+# with the ``completed_at`` timestamp. On the next writer run the
+# in-memory Todo flips to ``"completed"`` and the rendered todos.md
+# carries ``completed_at: <ISO>`` -- the field the CM059
+# Procedural-Memory followup_latency miner needs for promise->done
+# latency samples.
+STATUS_COMPLETED = "completed"
 # Permission-denied is a distinct terminal-ish outcome the assistant
 # records when EKEventStore reports the operator has not granted (or
 # has revoked) Reminders access. It is split out from STATUS_FAILED
@@ -1027,6 +1046,7 @@ CREATE TABLE IF NOT EXISTS reminders_map (
     push_deadline     TEXT,
     calendar_item_identifier TEXT,
     pushed_at         TEXT,
+    completed_at      TEXT,
     last_seen_at      TEXT NOT NULL,
     failure_reason    TEXT,
     PRIMARY KEY (user_id, source_session_id, todo_id)
@@ -1051,6 +1071,7 @@ def _open_db(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path), timeout=5.0)
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute(_SCHEMA)
+    _migrate_completed_at(conn)
     # Writer-owned additive columns, added in place on an existing DB. thread_key
     # is the vendored stable person/thread id (CM051 divergence; the assistant's
     # REQUIRED_COLUMNS do not include it, so an older reader is unaffected);
@@ -1090,6 +1111,21 @@ def _open_thread_exists(
     return row is not None
 
 
+def _migrate_completed_at(conn: sqlite3.Connection) -> None:
+    """Add the ``completed_at`` column to a pre-existing mapping DB.
+
+    ``CREATE TABLE IF NOT EXISTS`` is a no-op on installs whose DB
+    predates the column, so upgrades need an explicit ALTER. Additive
+    and idempotent: existing rows get NULL (no completion observed),
+    which is exactly the honest state.
+    """
+    cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(reminders_map)")
+    }
+    if "completed_at" not in cols:
+        conn.execute(
+            "ALTER TABLE reminders_map ADD COLUMN completed_at TEXT"
+        )
 def _resolve_row_id(
     conn: sqlite3.Connection,
     *,
@@ -1190,10 +1226,12 @@ def _upsert_skipped(
         (user_id, session_id, todo_id),
     )
     existing = cur.fetchone()
-    if existing is not None and existing[0] == STATUS_PUSHED:
-        # Don't downgrade a previously-pushed row to skipped here.
-        # Just bump last_seen_at so the assistant knows the writer
-        # is still aware of this todo.
+    if existing is not None and existing[0] in (STATUS_PUSHED, STATUS_COMPLETED):
+        # Don't downgrade a previously-pushed (or completed) row to
+        # skipped here. Just bump last_seen_at so the assistant knows
+        # the writer is still aware of this todo. A completed row in
+        # particular is a latency sample the CM059 miner depends on;
+        # a later gate change must never erase it.
         conn.execute(
             "UPDATE reminders_map SET last_seen_at=? "
             "WHERE user_id=? AND source_session_id=? AND todo_id=?",
@@ -1228,7 +1266,7 @@ def _upsert_pending(
     session_id: str,
     todo_id: str,
     decision: PushDecision,
-) -> str:
+) -> tuple[str, Optional[str]]:
     """Upsert an eligible todo into the mapping table.
 
     First insertion for a (user_id, session_id, todo_id) lands as
@@ -1240,12 +1278,15 @@ def _upsert_pending(
     assistant may want to UPDATE the EKReminder if the payload
     changed, but that's a refinement for the assistant-side PR.
 
-    Returns the current status post-upsert so the caller can use it
-    to decide whether to flip the in-memory Todo.status.
+    Returns ``(current_status, completed_at)`` post-upsert so the
+    caller can decide whether to flip the in-memory Todo.status and
+    stamp its completion timestamp. ``completed_at`` is only ever
+    non-None for rows the assistant marked via ``mark_completed``.
     """
     now = _now_iso()
     cur = conn.execute(
-        "SELECT status FROM reminders_map WHERE user_id=? AND source_session_id=? AND todo_id=?",
+        "SELECT status, completed_at FROM reminders_map "
+        "WHERE user_id=? AND source_session_id=? AND todo_id=?",
         (user_id, session_id, todo_id),
     )
     existing = cur.fetchone()
@@ -1262,9 +1303,10 @@ def _upsert_pending(
             ),
         )
         conn.commit()
-        return STATUS_PENDING
+        return STATUS_PENDING, None
 
-    # Existing row: refresh payload + last_seen_at, preserve status.
+    # Existing row: refresh payload + last_seen_at, preserve status
+    # (and completed_at -- the UPDATE deliberately never touches it).
     conn.execute(
         "UPDATE reminders_map SET "
         "  push_title=?, push_notes=?, push_deadline=?, last_seen_at=?, "
@@ -1278,7 +1320,90 @@ def _upsert_pending(
         ),
     )
     conn.commit()
-    return existing[0]
+    return existing[0], existing[1]
+
+
+# ---------------------------------------------------------------------------
+# Completion recording: the assistant-side sweep's entry point
+# ---------------------------------------------------------------------------
+
+
+def mark_completed(
+    *,
+    user_id: str,
+    session_id: str,
+    todo_id: str,
+    completed_at: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> bool:
+    """Record that a pushed commitment was KEPT.
+
+    This is the completion side of the ledger contract: the
+    assistant-side EventKit sweep (ostler-assistant) calls this when
+    it observes an EKReminder it previously pushed flip to completed,
+    passing EventKit's ``completionDate`` as ``completed_at``
+    (ISO-8601; defaults to now-UTC when the sweep can only observe
+    "it is complete" and not when). The next writer run reads the row
+    back via ``apply_push_status_to_todos`` and the rendered
+    ``todos.md`` item line gains ``completed_at: <ISO>`` -- the
+    latency sample the CM059 followup_latency miner consumes.
+
+    Idempotent: re-marking an already-completed row preserves the
+    FIRST completion timestamp (the earliest observation is the
+    honest one; a later sweep must not shift the latency sample).
+
+    Returns True when a row was marked (or already was), False when
+    no matching row exists -- the caller pushed something this ledger
+    never recorded, which the assistant should log, not crash on.
+    """
+    if db_path is None:
+        db_path = default_db_path()
+    try:
+        conn = _open_db(db_path)
+    except (sqlite3.Error, OSError) as exc:
+        log.warning(
+            "reminders_push: cannot open mapping DB at %s (%s); "
+            "completion for %s not recorded",
+            db_path, exc, todo_id,
+        )
+        return False
+    try:
+        now = _now_iso()
+        cur = conn.execute(
+            "SELECT status, completed_at FROM reminders_map "
+            "WHERE user_id=? AND source_session_id=? AND todo_id=?",
+            (user_id, session_id, todo_id),
+        )
+        existing = cur.fetchone()
+        if existing is None:
+            log.warning(
+                "reminders_push: mark_completed for unknown row "
+                "(user_id=%s, session_id=%s, todo_id=%s)",
+                user_id, session_id, todo_id,
+            )
+            return False
+        if existing[0] == STATUS_COMPLETED and existing[1]:
+            # Already completed with a timestamp: keep the first
+            # observation, just bump last_seen_at.
+            conn.execute(
+                "UPDATE reminders_map SET last_seen_at=? "
+                "WHERE user_id=? AND source_session_id=? AND todo_id=?",
+                (now, user_id, session_id, todo_id),
+            )
+            conn.commit()
+            return True
+        conn.execute(
+            "UPDATE reminders_map SET status=?, completed_at=?, last_seen_at=? "
+            "WHERE user_id=? AND source_session_id=? AND todo_id=?",
+            (
+                STATUS_COMPLETED, completed_at or now, now,
+                user_id, session_id, todo_id,
+            ),
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1440,7 +1565,7 @@ def apply_push_status_to_todos(
             if decision.flag:
                 unverifiable_rows += 1
 
-            current_status = _upsert_pending(
+            current_status, row_completed_at = _upsert_pending(
                 conn,
                 user_id=user_id,
                 session_id=session_id,
@@ -1453,7 +1578,16 @@ def apply_push_status_to_todos(
                 conversation_id=bundle.conversation_id,
             )
             conn.commit()
-            if current_status == STATUS_PUSHED:
+            if current_status == STATUS_COMPLETED:
+                # The assistant observed the pushed EKReminder flip
+                # to completed (mark_completed). Surface both the
+                # status and the completion timestamp so the rendered
+                # todos.md carries ``completed_at:`` -- the CM059
+                # followup_latency miner's latency sample.
+                out.append(_replace_status(
+                    todo, "completed", completed_at=row_completed_at,
+                ))
+            elif current_status == STATUS_PUSHED:
                 # The assistant pushed this row on a prior sweep and
                 # recorded calendar_item_identifier. Reflect that in
                 # the rendered todos.md so the wiki pill flips.
@@ -1498,14 +1632,24 @@ def apply_push_status_to_todos(
         conn.close()
 
 
-def _replace_status(todo: "Todo", new_status: str, *, new_id: Optional[str] = None):
-    """Return a new Todo with ``status`` replaced.
+def _replace_status(
+    todo: "Todo",
+    new_status: str,
+    *,
+    new_id: Optional[str] = None,
+    completed_at: Optional[str] = None,
+):
+    """Return a new Todo with ``status`` replaced (optionally ``id``
+    and ``completed_at``).
 
     The Todo dataclass is frozen, so we can't mutate; rebuild
     instead. ``dataclasses.replace`` would also work but importing
     ``dataclasses`` only for that is more import surface for one
     call site -- a manual rebuild keeps the dependency graph small
     and the intent explicit.
+
+    ``completed_at`` defaults to preserving the input todo's value;
+    an explicit timestamp (the completed-row path) overrides it.
     """
     from .conversation_writer import Todo
     return Todo(
@@ -1515,18 +1659,20 @@ def _replace_status(todo: "Todo", new_status: str, *, new_id: Optional[str] = No
         deadline=todo.deadline,
         source_anchor=todo.source_anchor,
         status=new_status,
+        completed_at=completed_at if completed_at is not None else todo.completed_at,
     )
 
 
 __all__ = [
     "PushDecision",
     "STATUS_PENDING", "STATUS_PUSHED", "STATUS_SKIPPED", "STATUS_FAILED",
-    "STATUS_PERMISSION_DENIED",
+    "STATUS_PERMISSION_DENIED", "STATUS_COMPLETED",
     "SKIP_REASON_L3", "SKIP_REASON_UNKNOWN_LEVEL",
     "SKIP_REASON_OWNER_OTHER", "SKIP_REASON_EMPTY_TEXT",
     "SKIP_REASON_MINOR", "SKIP_REASON_MINOR_UNCHECKED",
     "SKIP_REASON_SUPERSEDED", "SKIP_REASON_TITLE_TOO_LONG",
     "apply_push_status_to_todos",
+    "mark_completed",
     "decide_push",
     "default_db_path",
     "make_todo_key",
