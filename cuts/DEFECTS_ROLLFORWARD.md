@@ -182,6 +182,9 @@ walk_horizon: v1.0.41
 | v1.0.131 | 2026-11-14 | deferred | Archie (confirmed by merging this OS003 PR; drafted by ORM 2026-11-15 from walks/v1.0.131.tsv at CM051 main (#3505), the HR015 ledger and the GitHub API, because v1.0.132 candidate 43674351720 refused at walk closure: v1.0.131 NO ROW). CUT (tag v1.0.131 = cut/v1.0.131 a7c4638d, one push via push_cut_tag.sh, candidate 43527606290, rehearsal 43531304211, tag run 43531685981 success; DMG 9ef28411, 83043058 bytes), WALKED 2026-11-14T07:52:18Z (walks/v1.0.131.tsv, thin, tier full, cold PROVEN, harness 30e82f4c) AND FAILED: verdict FAILED. Phase 1 58 PASS / 4 FAIL / 15 CANNOT-RUN / 3 advisory of 80; all phases 108 PASS / 5 FAIL / 1 SKIP / 21 CANNOT-RUN of 135. 5 failed probes (both phases, 5 of 5 named): data_conservation, hub_screens_customer_read, morning_brief_catches_me_up, reply_debt_is_answered (Archie 2026-11-14: the answer lacked the not-in-your-contacts line for an unsaved number; PASS on v1.0.130 at the same daemon, so model variance), todos_reach_reminders (ruled CANNOT-RUN by Archie: harness read-back searched by todo text, deletes hit the osascript timeout). Daemon hub-v0.5.39 (oa d323c07c). Fixes toward v1.0.132: CM051 batches #3510 and #3519 (incl. hub-v0.5.42 re-pin #3518). Not bisected. All roll forward to v1.0.132 and are re-measured by its walk; nothing here is PROVEN closed. | none |
 | v1.0.132 | 2026-11-15 | deferred | Archie (confirmed by merging this OS003 PR; drafted by ORM 2026-11-17 from walks/v1.0.132.tsv at CM051 main (0c7a5bb7) and the GitHub API, because the v1.0.133 cut needs a v1.0.132 walk-closure row). CUT (tag v1.0.132 = cut/v1.0.132 7a18bf57, one push, tag run 43689767818 success; DMG ddf3a3fd), WALKED 2026-11-15T16:17:07Z (walks/v1.0.132.tsv, thin, cold PROVEN) AND FAILED: verdict FAILED, qa_exit 1. Phase 1 54 PASS / 3 FAIL / 20 CANNOT-RUN; all phases 103 PASS / 2 FAIL / 1 SKIP / 29 CANNOT-RUN of 135 (commit 0c7a5bb7). Failed probes recorded (3 of 4 named): data_conservation, meeting_brief_text_is_grounded, people_stores_reconcile. Daemon hub-v0.5.42 (oa 837650cf). Not bisected. All roll forward to v1.0.133 (an INTERNAL, non-launch build, owner decision 2026-11-17, no walk) and on to v1.0.134; nothing here is PROVEN closed. | none |
 | v1.0.134 | 2026-11-19 | deferred | Archie (confirmed by merging this OS003 PR; drafted by ORM-135 2026-11-19 from the GitHub API and ~/walkdriver/v1.0.134 records, because v1.0.135 candidate 44492275632 refused at walk closure: v1.0.134 NO ROW). CUT (tag v1.0.134 = cut/v1.0.134 55fe41a3, tag run 44467414057 success: preflight success, cut success; DMG OstlerInstaller-1.0.134.dmg sha256 12610aa5, stapler OK, spctl Notarized Developer ID). Daemon hub-v0.5.44 (oa d3bfb57b). THIN WALK on cold Mini16 started 2026-11-19T06:20:34Z by ORM-134; INSTALL PASS about 07:27Z. Probe run 1's LOCAL runner was stopped at 08:48:50Z (ttywalk rc=143) by Archie ruling D, a harness timing decision (box services untouched; its seed probes were CANNOT-RUN on a harness path miss). Probe run 2, the seeded whole suite on the same install, started 08:49:05Z and was IN PROGRESS at drafting. NO walks/v1.0.134.tsv is on CM051 main yet, so NO VERDICT is recorded here and none is implied; ORM-134 replaces this text with the verdict when the record lands. v1.0.135 (cut/v1.0.135, the 134 tree plus ONLY the hub-v0.5.45 pin, oa #759) is the fast-follow; whatever the 134 walk measured rolls forward to it and is re-measured by its walk. Nothing here is PROVEN closed. | none |
+| v1.0.133 | 2026-11-17 | not_walked | KArchie (drafted by ORM 2026-12-07 from the GitHub API, the HR015 shipping ledger (row v1.0.133: TAGGED_CUT_FAILED_NO_ARTEFACT, box_walked false) and the v1.0.132 row of this register, which records v1.0.133 as an INTERNAL, non-launch build under owner decision 2026-11-17). TAGGED 0603a89a4ae06c35c3acf8c595a0f812e62b894f (annotated) and THE CUT RUN FAILED: cut run 44055234142 at the tag commit concluded FAILURE 2026-11-17T09:24:06Z (two earlier runs at the same sha, 44050520035 and 44054571093, concluded success as dispatches that cannot publish). NO ARTEFACT WAS PUBLISHED: no release object named 1.0.133 exists on ostler-ai/ostler-installer (verified via the releases API), which is the ledger status TAGGED_CUT_FAILED_NO_ARTEFACT measured independently. NOBODY INSTALLED IT: there is no walks/v1.0.133.tsv and there should not be one, because there is nothing to install. INTERNAL, non-launch per the owner decision recorded in the v1.0.132 row above. Nothing rolled forward from 133 itself: it shipped no bytes, so it changed nothing a customer could see; the fast-follow was v1.0.134, and 135 after it. | none |
+| v1.0.135 | 2026-11-20 | deferred | KArchie (drafted by ORM 2026-12-07 from walks/v1.0.135.tsv at CM051 main (canonical record sha256 552c716e74c25d44f57d4b4e475e5209e918aa37a2f8db58d77086e7828165e3, artefact sha256 6b1396856f3f0810931883b3b8a9d333d1030a21ccc4c7f1bd1382b87327a6d1, box_fp f0a5e4fd0536754c), the HR015 ledger, the GitHub API and the hub-v0.5.45 signing evidence; because the v1.0.137 candidate 47727332685 refused at walk closure for the missing v1.0.133/v1.0.135 rows). CUT (tag v1.0.135 at b555a2d8d3cb0e7a965d1d647e853e6ac6c3524d; the fast-follow of 134 carrying ONLY the hub-v0.5.45 re-pin, oa #759), WALKED 2026-11-20T01:27:53Z on Mini16 (box_fp f0a5e4fd0536754c, cold PROVEN) AND FAILED: verdict FAILED, qa_exit 1; tier full, thin; 85 of 85 measured = 47 pass / 9 fail / 26 cannot_run / 3 advisory / 0 broken; failed_probe_names_recorded 11 of 11. Eleven failed probes, each dispositioned in v10135-D001..D011 below with its recorded regression_of, plus the 26-probe cannot_run bucket in v10135-D012. Daemon hub-v0.5.45 (oa c3073caf). Not bisected. DEFERRED, not closed: every finding rolls forward to v1.0.137 and is re-measured by its walk; nothing here is PROVEN closed. | 12 findings: eleven failed probes (each with recorded regression ancestry) plus the 26-CANNOT-RUN/instrument bucket. Findings: v10135-D001 v10135-D002 v10135-D003 v10135-D004 v10135-D005 v10135-D006 v10135-D007 v10135-D008 v10135-D009 v10135-D010 v10135-D011 v10135-D012 |
+| v1.0.136 | 2026-11-29 | deferred | KArchie (drafted by ORM 2026-12-07 from walks/v1.0.136.tsv and walks/v1.0.136.6074a9fc.tsv.archived at CM051 main, the HR015 ledger rows merged as HR015 #1599, and the GitHub API, because the v1.0.137 candidate 47727332685 refused at walk closure: v1.0.136 NO ROW). CUT NEVER TAGGED: the v1.0.136 tag was never pushed. Two candidates were built by dispatch on cut/v1.0.136 (#3645, DO NOT MERGE throughout): candidate 1 run 44924704265 at 6074a9fc5adf1b5d315cd65672f21a54466767cc (DMG sha256 effdbbbd, 13 delivery invariants PASS), candidate 2 run 46139314255 at aff89741eddb6177ffe88ad76dd59768f6817efe (DMG sha256 8dd21d65, stapler OK, spctl Notarized Developer ID, verify_dmg_delivers_fixes 13/13). WALKED THREE TIMES on Mini16 (box_fp f0a5e4fd0536754c), ALL FAILED OR CANNOT-RUN, none CLEAN: walk 1 (6074a9fc) CANNOT-RUN, the ssh transport died mid-uninstall (Tailscale torn down by the uninstaller), fail-closed, no verdict re-rolled; walk 2 (6074a9fc, LAN host form) verdict FAILED, record archived byte-for-byte as walks/v1.0.136.6074a9fc.tsv.archived (sha256 fb12c270), six deep FAILs (data_conservation 1 of 143 profile-chain rows lost/inflated, derived_preferences_reach_digest_and_tool, meeting_brief_text_is_grounded, ostler_launchd_jobs_loaded_and_exit_clean, people_seed_and_retrieval LEG B retrieval EMPTY, reply_debt_is_answered), hydration panel GET 2xx PROVEN (HTTP 200 in 1.44s), harness transport wedged after people_count_agreement so the remaining probes were UNMEASURED, never PASS; walk 3 (aff89741e, the re-walk record path ruled by KArchie 2026-11-28T11:49:36Z, run-walk.sh on the Studio) finished 2026-11-29T07:02:15Z verdict FAILED qa_exit 1: thin, tier full, cold PROVEN, 84 of 85 measured (49 pass / 7 fail / 25 cannot_run / 3 advisory / 1 broken install_manifest_complete), 9 failed probes (acceptance_gate_v1013, data_conservation, derived_preferences_reach_digest_and_tool, hub_screens_customer_read, hub_screens_render_for_a_customer, meeting_brief_text_is_grounded, ostler_launchd_jobs_loaded_and_exit_clean, people_seed_and_retrieval, reply_debt_is_answered), six regression_of rows reproducing walk 2; canonical record walks/v1.0.136.tsv at CM051 main (record PR #3648-line merged; ledger row via HR015 #1599 with walk_verdict FAILED). Daemon hub-v0.5.45 (oa c3073caf). ABANDONED, NOT TAGGED: superseded by v1.0.137 (CM051 main 22398f40 launch-repair payload + the signed hub-v0.5.46 repin) per the signed WALK_FAILURE_AUDIT_AND_V1.0.137_LAUNCH_MANIFEST; every 136 finding rolls forward to v1.0.137 and is re-measured by its walk; nothing here is PROVEN closed. RECORD IDENTITY: the canonical record is walks/v1.0.136.tsv at CM051 main, sha256 8def80f7c933a1a056ebc7fc86108d2d61ea754f62e1a058e21a8eb442e1e5b4 (measured at CM051 a75fcfbd). A same-DMG remeasure exists (mailbox/rewalk-v1.0.136-remeasure.tsv; source record records/v1.0.136-aff89741-remeasure/v1.0.136.tsv, sha256 026248c5ca999f4868e30f29a1fe846add9826a9371af189890d27ad3a6723d3, measured): in it, meeting_brief_text_is_grounded and doctor_page_renders_for_a_customer BOTH remain FAILED (each is a recorded failed_probe and failed_row there; the brief carries regression classification CANNOT-CLASSIFY with two proven CM051 harness causes, and the canonical record retains its regression_of v1.0.131), so nothing is reclassified by it. It is cited as DRIVER-SIDE, NON-LANDED, NON-REPLACEMENT evidence only: it is not on CM051 main, it does not replace the canonical record, and it changes no canonical count in this row or in v10136-D001..D011. | v10136-D001 v10136-D002 v10136-D003 v10136-D004 v10136-D005 v10136-D006 v10136-D007 v10136-D008 v10136-D009 v10136-D010 v10136-D011 |
 
 **On the v1.0.42 row, and it corrects something this file said hours earlier.**
 **v1.0.42 WAS NEVER INSTALLED ANYWHERE.** The upgrade walk that produced
@@ -6303,3 +6306,131 @@ zero denominator handled correctly. Detail: `cuts/v1.0.89/DEFECTS_LEDGER.md`.
 networks section, so the container takes the compose default bridge and reaches the public internet
 through the VM's NAT. True whether or not it caused v1089-D002, and filed separately so it does not
 close with it. Detail: `cuts/v1.0.89/DEFECTS_LEDGER.md`.
+
+---
+
+### v10136-D001 -- acceptance_gate_v1013 FAILED on the 136 candidate
+
+**OPEN, ROLLED FORWARD.** Walk 3 (aff89741e, record walks/v1.0.136.tsv): the acceptance gate probe FAILED;
+walk 2 (6074a9fc, archived record fb12c270) did not reach it (harness wedge, UNMEASURED, never PASS).
+Regression evidence: present in the 9-of-9 recorded failed-probe names of walk 3; not among walk 2's six
+measured deep FAILs. 137 re-proof: the v1.0.137 walk re-runs the acceptance gate against the launch-repair
+payload (CM051 main 22398f40) and the signed hub-v0.5.46; nothing here is PROVEN closed.
+
+### v10136-D002 -- data_conservation FAILED, third cut running
+
+**OPEN, ROLLED FORWARD.** Walk 3: FAILED. Walk 2: FAILED, 1 of 143 profile-chain rows lost or inflated.
+Regression evidence: regression_of v1.0.134 in the walk-3 record; the same probe FAILED on v1.0.134,
+v1.0.132-era walks and the 129/130/131/132 rows above. 137 re-proof: the 137 walk re-measures the profile
+chain row-for-row on the wiped box; the 137 payload carries the launch-repair data fixes.
+
+### v10136-D003 -- derived_preferences_reach_digest_and_tool FAILED, fourth cut running
+
+**OPEN, ROLLED FORWARD.** Walk 3: FAILED. Walk 2: FAILED. Regression evidence: regression_of v1.0.132;
+FAILED on 130, 131-adjacent and 134 records above. 137 re-proof: the 137 walk re-measures derived
+preferences end to end; CM051 #3659's line of work is the named repair thread and R03 serving stays
+excluded from 137 by ruling, which the walk measures as-is.
+
+### v10136-D004 -- hub_screens_customer_read FAILED
+
+**OPEN, ROLLED FORWARD.** Walk 3: FAILED. Walk 2: UNMEASURED (harness wedge), never PASS. Regression
+evidence: FAILED on 129, 130 and 131 records above. 137 re-proof: the 137 walk re-measures the customer
+Hub screens; the #3642 graft was scoped API work only and hub-screens closure was explicitly unclaimed
+for 136, so this is expected to need the 137 measurement, not an assumption.
+
+### v10136-D005 -- hub_screens_render_for_a_customer FAILED
+
+**OPEN, ROLLED FORWARD.** Walk 3: FAILED; the render half of the hub-screens pair. Walk 2: UNMEASURED.
+Regression evidence: the pair appears together on the 129-131 records. 137 re-proof: re-measured by the
+137 walk with the customer-render probes.
+
+### v10136-D006 -- meeting_brief_text_is_grounded FAILED, third cut running
+
+**OPEN, ROLLED FORWARD.** Walk 3: FAILED. Walk 2: FAILED. Regression evidence: regression_of v1.0.131;
+FAILED on 132 and 134 records above. 137 re-proof: the 137 walk re-measures brief grounding against the
+seeded fixture people.
+
+### v10136-D007 -- ostler_launchd_jobs_loaded_and_exit_clean FAILED, third cut running
+
+**OPEN, ROLLED FORWARD.** Walk 3: FAILED. Walk 2: FAILED, com.creativemachines.ostler.context-refresh
+exit 3 of 27 jobs. Regression evidence: regression_of v1.0.132. 137 re-proof: the 137 walk re-measures
+every LaunchAgent's load state and last exit on the wiped box.
+
+### v10136-D008 -- people_seed_and_retrieval FAILED, LEG B retrieval EMPTY
+
+**OPEN, ROLLED FORWARD.** Walk 3: FAILED. Walk 2: FAILED, LEG B retrieval returned EMPTY. Regression
+evidence: regression_of v1.0.132. 137 re-proof: the 137 walk re-runs the seeded people retrieval legs;
+the people-store reconcile findings of 129-132 are the same family.
+
+### v10136-D009 -- reply_debt_is_answered FAILED, third cut running
+
+**OPEN, ROLLED FORWARD.** Walk 3: FAILED. Walk 2: FAILED. Regression evidence: regression_of v1.0.134;
+the 131 row records the model-variance ruling on this probe. 137 re-proof: the 137 walk re-measures the
+reply-debt answer against the seeded debt, with the CM048 reply-debt person-only fix (CB136) shipped in
+the 137 payload.
+
+### v10136-D010 -- install_manifest_complete BROKE (instrument), so its phase-2 slot measured nothing
+
+**OPEN, INSTRUMENT.** Walk 3: the probe is recorded broken=1, the one broken slot of 85; a broken probe
+is SKIPPED in phase 2 and measures nothing, so the install manifest was NOT verified on the 136
+candidate by this probe. The 13 delivery invariants (verify_dmg_delivers_fixes) passed on the artefact
+itself, which is a different instrument and does not discharge this slot. 137 re-proof: the 137 walk
+runs the repaired probe; the candidate-time 13 invariants run again on the 137 DMG.
+
+### v10136-D011 -- 25 probes CANNOT-RUN on walk 3 (instrument bucket)
+
+**OPEN, INSTRUMENT.** Walk 3 recorded 25 of 85 probes CANNOT-RUN (with 3 advisory). The bucket includes
+the walk-2 harness-wedge lesson (transport hardening was a named walk-tooling finding) and the standing
+GUI/TCC-class cannot-runs. A CANNOT-RUN is not a pass and not a fail; none of the 25 is claimed either
+way. 137 re-proof: the 137 walk runs with the decision-46 staging controls and the hardened runner; every
+one of the 25 is re-attempted and reported by name.
+
+---
+
+### v10135-D001 -- acceptance_gate_v1013 FAILED, regression of v1.0.132
+
+**OPEN, ROLLED FORWARD.** Walk 135 (canonical record, 47 pass / 9 fail / 26 cannot_run / 3 advisory of 85): FAILED; regression_of v1.0.132 in the record. 137 re-proof: the 137 walk re-runs the acceptance gate on the launch-repair payload (CM051 main 22398f40) with signed hub-v0.5.46; nothing PROVEN closed.
+
+### v10135-D002 -- data_conservation FAILED, regression of v1.0.106
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.106, the oldest ancestry of this probe's repeated failures (129-132 rows above). 137 re-proof: the 137 walk re-measures the profile chain row-for-row.
+
+### v10135-D003 -- derived_preferences_reach_digest_and_tool FAILED, regression of v1.0.132
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.132. 137 re-proof: re-measured end to end by the 137 walk; CM051 #3659's repair thread is named work, with R03 serving excluded from 137 by ruling.
+
+### v10135-D004 -- derived_themes_still_learning FAILED, regression of v1.0.132
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.132. 137 re-proof: re-measured by the 137 walk; the 136-era record shows this probe as sensitive to interest-count convergence, which the 137 walk controls by re-measuring on the wiped box.
+
+### v10135-D005 -- hub_screens_customer_read FAILED, regression of v1.0.106
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.106. 137 re-proof: re-measured by the 137 walk with the customer-read probes; the #3642 graft was API-scoped and hub-screens closure remains unclaimed.
+
+### v10135-D006 -- hub_screens_render_for_a_customer FAILED, regression of v1.0.120
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.120. 137 re-proof: re-measured by the 137 walk with the customer-render probes.
+
+### v10135-D007 -- meeting_brief_text_is_grounded FAILED, regression of v1.0.131
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.131. NOTE: the same-DMG remeasure of the 136 candidate (source sha256 026248c5ca999f4868e30f29a1fe846add9826a9371af189890d27ad3a6723d3, driver-side, non-landed, non-replacement evidence) proved two independent CM051 harness causes for this probe's family; it does not discharge this row. 137 re-proof: the 137 walk re-measures brief grounding against seeded fixture people on the shipped payload.
+
+### v10135-D008 -- ostler_launchd_jobs_loaded_and_exit_clean FAILED, regression of v1.0.132
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.132. 137 re-proof: every LaunchAgent's load state and last exit re-measured on the wiped box.
+
+### v10135-D009 -- people_seed_and_retrieval FAILED, regression of v1.0.132
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.132. 137 re-proof: the seeded retrieval legs re-run by the 137 walk.
+
+### v10135-D010 -- people_stores_reconcile FAILED, regression of v1.0.131
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.131. 137 re-proof: the stores reconcile probe re-measured by the 137 walk.
+
+### v10135-D011 -- reply_debt_is_answered FAILED, regression of v1.0.132
+
+**OPEN, ROLLED FORWARD.** FAILED on 135; regression_of v1.0.132; the 131 row carries the model-variance ruling for this probe. 137 re-proof: re-measured against the seeded debt by the 137 walk, with the CM048 reply-debt person-only fix (CB136) in the 137 payload.
+
+### v10135-D012 -- 26 probes CANNOT-RUN on the 135 walk (instrument bucket)
+
+**OPEN, INSTRUMENT.** The 135 record partitions 85 of 85 with 26 cannot_run (and 3 advisory). None of the 26 is claimed as pass or fail. 137 re-proof: every one is re-attempted by the 137 walk, run with the decision-46 staging controls and the hardened runner, and reported by name.
