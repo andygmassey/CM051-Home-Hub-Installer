@@ -33,6 +33,11 @@
 
 pr_exemptions:
 
+  # AM attribution 2026-12-08 (owner ruling, candidate refusal remediation):
+  - ref: "CM051-Home-Hub-Installer#3676"
+    reason: "cut-open PR for v1.0.137, held open for the duration of the release sequence"
+    review_by: 2026-12-18
+
   # -------------------------------------------------------------------------
   # v1.0.137 cut, ORM-137 2026-12-05 (AM batch approval 2026-12-05 (AM; class summary mailbox/V1.0.137_PR_AGE_CLASS_SUMMARY_2026-12-05.md)): 212 individual
   # over-48h rows, owner KAesop, review_by 2026-12-18. FIRST so the gate takes
