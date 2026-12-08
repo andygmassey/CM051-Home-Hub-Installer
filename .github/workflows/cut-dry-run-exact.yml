@@ -114,8 +114,14 @@ jobs:
           echo "OSTLER_ASSISTANT_DIR=$DEST" >> "$GITHUB_ENV"
 
       # The single purpose of this wrapper: the cut path's checks WITHOUT
-      # --plan, under the same environment the cut.yml dry-run job declares.
-      # NOTARY_PROFILE is deliberately absent: nothing here notarises.
+      # --plan and WITHOUT any narrowing. KArchie 2026-12-08T12:53:21Z: the
+      # PR_AGE_ALLOW_PARTIAL / OSTLER_PROVENANCE_SKIP_KINDS /
+      # PROV_GATE_SKIP_CLASSES / OSTLER_ORPHAN_GATE_SKIP narrowings the
+      # cut.yml dry-run job carries are REMOVED here and have no replacement:
+      # every repository and every provenance class must run, or this wrapper
+      # fails CANNOT-RUN. It must never report a narrowed green. The remaining
+      # env below is the cut's own environment minus NOTARY_PROFILE (nothing
+      # here notarises) minus every narrowing.
       - name: Dry run WITHOUT --plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -123,10 +129,6 @@ jobs:
           OSTLER_GH_TOKEN_ANDYGMASSEY: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
           PR_AGE_TOKEN_ANDYGMASSEY: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
           PR_AGE_TOKEN_OSTLER_AI: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
-          PR_AGE_ALLOW_PARTIAL: "andygmassey/CM044-PWG-Personal-Wiki,andygmassey/CM041-People-Graph,andygmassey/CM059-Ostler-Editor,andygmassey/CM031-PWG-Companion,andygmassey/HR015-Gaming-PC,ostler-ai/ostler-assistant"
-          OSTLER_PROVENANCE_SKIP_KINDS: wiki_image_grep,wiki_image_absent
-          PROV_GATE_SKIP_CLASSES: wiki
-          OSTLER_ORPHAN_GATE_SKIP: CM044,CM041,CM059,CM031,daemon
           OSTLER_ORPHAN_GATE_TOKEN_OSTLER_AI: ${{ secrets.CM051_RELEASES_READ }}
           OSTLER_ORPHAN_GATE_PR_CONTROL: '1'
         run: bash scripts/dry_run_cut_checks.sh
