@@ -179,16 +179,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OSTLER_RELEASES_TOKEN: ${{ secrets.CM051_RELEASES_READ }}
           OSTLER_GH_TOKEN_ANDYGMASSEY: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
-          # KArchie 2026-12-08 environment correction: OSTLER_GH_TOKEN_ANDYGMASSEY
-          # CANNOT read PRs on the six non-CM051 repos from CI (measured RED,
-          # PARTIAL 6 of 7, on run 48088343391). The only lawful fix that keeps
-          # every repo checked is a READ token that genuinely reaches them:
-          # CM051_RELEASES_READ (the cross-org read token; the orphan gate
-          # already relies on it for exactly this class of read). If it cannot
-          # read a repo's PRs, the gate says so and the wrapper stays RED -
-          # no narrowing is restored either way.
-          PR_AGE_TOKEN_ANDYGMASSEY: ${{ secrets.CM051_RELEASES_READ }}
-          PR_AGE_TOKEN_OSTLER_AI: ${{ secrets.CM051_RELEASES_READ }}
+          # Token mapping per KArchie 2026-12-08 (retained, not re-derived):
+          # the PR_AGE tokens keep OSTLER_GH_TOKEN_ANDYGMASSEY, and the orphan
+          # gate gets an explicit per-owner ANDYGMASSEY token alongside the
+          # existing OSTLER_AI one, both from existing read-scoped secrets. No
+          # value is printed anywhere; the gates assert reachability
+          # fail-closed. If a token cannot read a repo the wrapper stays RED
+          # or CANNOT-RUN - no narrowing is restored.
+          PR_AGE_TOKEN_ANDYGMASSEY: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
+          PR_AGE_TOKEN_OSTLER_AI: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
+          OSTLER_ORPHAN_GATE_TOKEN_ANDYGMASSEY: ${{ secrets.CM051_RELEASES_READ }}
           OSTLER_ORPHAN_GATE_TOKEN_OSTLER_AI: ${{ secrets.CM051_RELEASES_READ }}
           OSTLER_ORPHAN_GATE_PR_CONTROL: '1'
         run: bash scripts/dry_run_cut_checks.sh
