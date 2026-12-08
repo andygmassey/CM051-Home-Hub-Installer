@@ -136,7 +136,13 @@ jobs:
       # not a silent skip.
       - name: Canonical orphan-gate checkouts (CM044, cm041-fresh, CM059, CM031)
         env:
-          GH_TOKEN: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
+          # CM051_RELEASES_READ per KArchie 2026-12-08: OSTLER_GH_TOKEN_ANDYGMASSEY
+          # returned HTTP 403 cloning CM031 on run 48105337047 (the same token
+          # measured unable to read the sibling repos from CI). The existing
+          # read-scoped secret is the required mapping, same as the orphan
+          # gate's token env below. If it also 403s, the run stops CANNOT-RUN
+          # with the exact gap - no workaround.
+          GH_TOKEN: ${{ secrets.CM051_RELEASES_READ }}
         run: |
           set -euo pipefail
           clone_full() {
