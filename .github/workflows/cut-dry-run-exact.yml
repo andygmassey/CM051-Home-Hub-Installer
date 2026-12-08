@@ -1,0 +1,160 @@
+name: cut-dry-run-exact
+
+# WHY THIS WRAPPER EXISTS. KArchie ruling 2026-12-08T12:13:51Z: a locally
+# dispatched or plan-mode dry run is a valid RED and no local retry is lawful.
+# The only lawful non-tag dry run is THIS reviewed GitHub-hosted wrapper. It
+# runs scripts/dry_run_cut_checks.sh WITHOUT --plan on a clean runner, at an
+# exact source_sha, with the reference checkouts the tier-2 gates need
+# (CM041, ostler-assistant) and origin/main available.
+#
+# HARD BOUNDARIES, all binding per the ruling:
+#   - workflow_dispatch ONLY. No push, no tag, no schedule, no pull_request.
+#   - contents: read at workflow level and job level. No id-token, no write.
+#   - Imports NO signing, notary or release credentials. The only secrets
+#     referenced are the READ tokens the existing dry-run job already uses
+#     to clone public-ish reference repos; nothing here can create a release.
+#   - NEVER calls cut/build/sign/notarise/staple/package/upload. The only
+#     script invoked is scripts/dry_run_cut_checks.sh (no --plan), plus the
+#     checkout/refusal and the measured artefact-absence assertions below.
+#   - Never dispatches another workflow.
+#   - No product code changes, no guard weakening: this file is the entire
+#     change.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Full 40-hex SHA the checked-out HEAD must equal. The run REFUSES otherwise."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cut-dry-run-exact-${{ inputs.source_sha }}
+  cancel-in-progress: false
+
+jobs:
+  dry-run-exact:
+    runs-on: macos-26
+    timeout-minutes: 60
+    # Job-level permissions REPLACE the workflow-level block. Read only, no
+    # id-token: this job cannot mint OIDC tokens or write anything.
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the exact source_sha
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.source_sha }}
+
+      - name: Refuse unless HEAD exactly equals source_sha
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          want="${{ inputs.source_sha }}"
+          echo "checked-out HEAD : ${head_sha}"
+          echo "required source_sha: ${want}"
+          case "${want}" in *[!0-9a-f]*|"") echo "::error::source_sha '${want}' is not lowercase 40-hex. Refusing." >&2; exit 1 ;; esac
+          [ "${#want}" -eq 40 ] || { echo "::error::source_sha '${want}' is ${#want} chars, not 40. Refusing." >&2; exit 1; }
+          if [ "${head_sha}" != "${want}" ]; then
+            echo "::error::checked-out HEAD ${head_sha} != source_sha ${want}. Refusing to run any gate." >&2
+            exit 1
+          fi
+          echo "HEAD matches source_sha exactly."
+
+      - name: Make origin/main available
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin main
+          git rev-parse --verify --quiet origin/main >/dev/null
+          echo "origin/main: $(git rev-parse origin/main)"
+
+      - name: Resolve which cut this run is about
+        run: |
+          set -euo pipefail
+          VER="$(make -C gui --no-print-directory print-version | sed 's/^version: *//')"
+          [ -n "$VER" ] || { echo "::error::make could not name the version" >&2; exit 1; }
+          CUT_VERSION="v$(printf '%s' "$VER" | cut -d. -f1-3)"
+          echo "cut version: ${CUT_VERSION}"
+          echo "OSTLER_CUT_VERSION=${CUT_VERSION}" >> "$GITHUB_ENV"
+
+      # The SAME toolchain preparation the cut.yml dry-run job uses. The
+      # action installs nothing credential-bearing; its token input is a READ
+      # token used to clone the reference repos the tier-2 gates resolve.
+      - name: Prepare the cut toolchain
+        uses: ./.github/actions/cut-prepare
+        with:
+          releases-token: ${{ secrets.CM051_RELEASES_READ }}
+
+      # Reference checkouts the tier-2 gates need. CM041 (full history: the
+      # pins are old) and ostler-assistant. These are the two references the
+      # ruling names as missing from the local attempt; without them the
+      # corresponding gate limbs degrade to CANNOT-RUN and the dry run is RED.
+      - name: Reference checkout - CM041 (vendor-freshness source)
+        env:
+          GH_TOKEN: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
+        run: |
+          set -euo pipefail
+          CM041="${RUNNER_TEMP}/cm041-source"
+          gh repo clone andygmassey/CM041-People-Graph "$CM041" -- --quiet
+          git -C "$CM041" rev-parse --verify --quiet origin/main >/dev/null
+          echo "CM041=$CM041" >> "$GITHUB_ENV"
+
+      - name: Reference checkout - ostler-assistant (daemon source)
+        env:
+          GH_TOKEN: ${{ secrets.CM051_RELEASES_READ }}
+        run: |
+          set -euo pipefail
+          DEST="${RUNNER_TEMP}/ostler-assistant"
+          rm -rf "$DEST"
+          git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/ostler-ai/ostler-assistant.git" "$DEST"
+          echo "OSTLER_ASSISTANT_DIR=$DEST" >> "$GITHUB_ENV"
+
+      # The single purpose of this wrapper: the cut path's checks WITHOUT
+      # --plan and WITHOUT any narrowing. KArchie 2026-12-08T12:53:21Z: the
+      # PR_AGE_ALLOW_PARTIAL / OSTLER_PROVENANCE_SKIP_KINDS /
+      # PROV_GATE_SKIP_CLASSES / OSTLER_ORPHAN_GATE_SKIP narrowings the
+      # cut.yml dry-run job carries are REMOVED here and have no replacement:
+      # every repository and every provenance class must run, or this wrapper
+      # fails CANNOT-RUN. It must never report a narrowed green. The remaining
+      # env below is the cut's own environment minus NOTARY_PROFILE (nothing
+      # here notarises) minus every narrowing.
+      - name: Dry run WITHOUT --plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OSTLER_RELEASES_TOKEN: ${{ secrets.CM051_RELEASES_READ }}
+          OSTLER_GH_TOKEN_ANDYGMASSEY: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
+          PR_AGE_TOKEN_ANDYGMASSEY: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
+          PR_AGE_TOKEN_OSTLER_AI: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
+          OSTLER_ORPHAN_GATE_TOKEN_OSTLER_AI: ${{ secrets.CM051_RELEASES_READ }}
+          OSTLER_ORPHAN_GATE_PR_CONTROL: '1'
+        run: bash scripts/dry_run_cut_checks.sh
+
+      # Wrapper-level assertion, defence in depth on top of the script's own
+      # measured "NOTHING SHIPPABLE WAS MANUFACTURED" section: ask make for
+      # its output paths (never restate them) and assert each class absent.
+      - name: Assert no artefact exists (DMG, app, xcarchive, dist)
+        if: always()
+        run: |
+          set -euo pipefail
+          ask_make() { make -C gui --no-print-directory "$1" 2>/dev/null | tail -1; }
+          DMG_PATH="$(ask_make print-dmg-path)"
+          DIST_DIR="$(ask_make print-dist-dir)"
+          BUILD_DIR="$(ask_make print-build-dir)"
+          ARCHIVE_DIR="$(ask_make print-archive-dir)"
+          echo "paths: dmg=[${DMG_PATH}] dist=[${DIST_DIR}] build=[${BUILD_DIR}] archive=[${ARCHIVE_DIR}]"
+          fails=0
+          absent() { if ls -d "$1" >/dev/null 2>&1; then echo "::error::ARTEFACT PRESENT: $1" >&2; fails=$((fails+1)); else echo "absent: $1"; fi; }
+          [ -n "$DMG_PATH" ] && absent "$DMG_PATH"
+          [ -n "$DIST_DIR" ] && absent "$DIST_DIR"/*.dmg
+          [ -n "$DIST_DIR" ] && absent "$DIST_DIR"/*.app
+          [ -n "$BUILD_DIR" ] && absent "$BUILD_DIR"/*.xcarchive
+          [ -n "$ARCHIVE_DIR" ] && absent "$ARCHIVE_DIR"/*.dmg
+          if [ "$fails" -gt 0 ]; then
+            echo "::error::${fails} artefact class(es) present. This wrapper never ships; red." >&2
+            exit 1
+          fi
+          echo "ALL ARTEFACT CLASSES ABSENT - consistent with a dry run that built nothing."
