@@ -38,7 +38,7 @@ concurrency:
 jobs:
   dry-run-exact:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     # Job-level permissions REPLACE the workflow-level block. Read only, no
     # id-token: this job cannot mint OIDC tokens or write anything.
     permissions:
@@ -64,6 +64,21 @@ jobs:
             exit 1
           fi
           echo "HEAD matches source_sha exactly."
+
+      # KArchie 2026-12-08 environment correction: check-clean-tree refuses a
+      # detached HEAD (a cut must run from a named branch or tag). Name the
+      # checkout WITHOUT moving it: checkout -B points the branch at the commit
+      # HEAD already is. No merge, no commit, HEAD byte-identical afterwards;
+      # the equality asserted above is what binds the run to source_sha.
+      - name: Name the checkout (branch at the exact source_sha, HEAD unmoved)
+        run: |
+          set -euo pipefail
+          before="$(git rev-parse HEAD)"
+          git checkout -B cut/v1.0.137
+          after="$(git rev-parse HEAD)"
+          echo "branch: $(git branch --show-current)"
+          echo "HEAD before=${before} after=${after}"
+          [ "${before}" = "${after}" ] || { echo "::error::HEAD moved" >&2; exit 1; }
 
       - name: Make origin/main available
         run: |
@@ -113,6 +128,43 @@ jobs:
           git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/ostler-ai/ostler-assistant.git" "$DEST"
           echo "OSTLER_ASSISTANT_DIR=$DEST" >> "$GITHUB_ENV"
 
+      # KArchie 2026-12-08 environment correction: with OSTLER_ORPHAN_GATE_SKIP
+      # banned, the orphan gate verifies every repo limb and each needs its
+      # canonical checkout ON THIS RUNNER (measured RED as CANNOT VERIFY on run
+      # 48088343391 when these paths were not git checkouts). Full clones at
+      # the exact paths the gate names. A clone that fails is a loud failure,
+      # not a silent skip.
+      - name: Canonical orphan-gate checkouts (CM044, cm041-fresh, CM059, CM031)
+        env:
+          GH_TOKEN: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
+        run: |
+          set -euo pipefail
+          clone_full() {
+            local url="$1" dest="$2"
+            rm -rf "$dest"
+            mkdir -p "$(dirname "$dest")"
+            git clone --quiet "$url" "$dest"
+            git -C "$dest" rev-parse --verify --quiet origin/main >/dev/null
+            echo "checked out ${dest}"
+          }
+          clone_full "https://x-access-token:${GH_TOKEN}@github.com/andygmassey/CM044-PWG-Personal-Wiki.git" "${HOME}/Developer/CM044-PWG-Personal-Wiki"
+          clone_full "https://x-access-token:${GH_TOKEN}@github.com/andygmassey/CM041-People-Graph.git" "${HOME}/Developer/cm041-fresh"
+          clone_full "https://x-access-token:${GH_TOKEN}@github.com/andygmassey/CM059-Ostler-Editor.git" "${HOME}/Documents/Projects/CM059 - Ostler Editor"
+          clone_full "https://x-access-token:${GH_TOKEN}@github.com/andygmassey/CM031-PWG-Companion.git" "${HOME}/Documents/Projects/CM031 - PWG Companion"
+
+      # KArchie 2026-12-08 environment correction: the wiki provenance classes
+      # open the pinned ghcr images and grep inside them; macos-26 has no
+      # docker (measured CANNOT-RUN on run 48088343391). The pinned digests are
+      # anonymously pullable (cut.yml, measured 2026-08-13), so no registry
+      # credential is needed - only a runtime. Colima provides it; this is the
+      # same remedy the owner delegation names.
+      - name: Docker runtime via colima (for the wiki image gates)
+        run: |
+          set -euo pipefail
+          brew install --quiet colima docker
+          colima start --cpu 2 --memory 4 --disk 20
+          docker info --format 'docker server {{.ServerVersion}}'
+
       # The single purpose of this wrapper: the cut path's checks WITHOUT
       # --plan and WITHOUT any narrowing. KArchie 2026-12-08T12:53:21Z: the
       # PR_AGE_ALLOW_PARTIAL / OSTLER_PROVENANCE_SKIP_KINDS /
@@ -127,8 +179,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OSTLER_RELEASES_TOKEN: ${{ secrets.CM051_RELEASES_READ }}
           OSTLER_GH_TOKEN_ANDYGMASSEY: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
-          PR_AGE_TOKEN_ANDYGMASSEY: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
-          PR_AGE_TOKEN_OSTLER_AI: ${{ secrets.OSTLER_GH_TOKEN_ANDYGMASSEY }}
+          # KArchie 2026-12-08 environment correction: OSTLER_GH_TOKEN_ANDYGMASSEY
+          # CANNOT read PRs on the six non-CM051 repos from CI (measured RED,
+          # PARTIAL 6 of 7, on run 48088343391). The only lawful fix that keeps
+          # every repo checked is a READ token that genuinely reaches them:
+          # CM051_RELEASES_READ (the cross-org read token; the orphan gate
+          # already relies on it for exactly this class of read). If it cannot
+          # read a repo's PRs, the gate says so and the wrapper stays RED -
+          # no narrowing is restored either way.
+          PR_AGE_TOKEN_ANDYGMASSEY: ${{ secrets.CM051_RELEASES_READ }}
+          PR_AGE_TOKEN_OSTLER_AI: ${{ secrets.CM051_RELEASES_READ }}
           OSTLER_ORPHAN_GATE_TOKEN_OSTLER_AI: ${{ secrets.CM051_RELEASES_READ }}
           OSTLER_ORPHAN_GATE_PR_CONTROL: '1'
         run: bash scripts/dry_run_cut_checks.sh
