@@ -167,8 +167,13 @@ jobs:
       - name: Docker runtime via colima (for the wiki image gates)
         run: |
           set -euo pipefail
-          brew install --quiet colima docker
-          colima start --cpu 2 --memory 4 --disk 20
+          # QEMU, not vz: run 48164428114 measured Colima 0.10.3 / Lima 2.3.0
+          # failing raw datadisk conversion on macos-26 with the internal vz
+          # driver (exit status 1, VM never started). The ephemeral hosted
+          # runner gets qemu installed and Colima started with --vm-type=qemu.
+          # Same resource envelope as before: --cpu 2 --memory 4 --disk 20.
+          brew install --quiet colima docker qemu
+          colima start --vm-type=qemu --cpu 2 --memory 4 --disk 20
           docker info --format 'docker server {{.ServerVersion}}'
 
       # The single purpose of this wrapper: the cut path's checks WITHOUT
