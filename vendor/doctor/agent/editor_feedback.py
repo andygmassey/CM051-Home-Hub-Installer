@@ -54,8 +54,8 @@ _ACTIONS = {
 
 # ``add`` is the FOURTH verb and it is a different shape from the other three.
 #
-# WHY IT IS HERE. CM059 PR #24 renders a masthead control ("Tell Ostler what
-# you're into") that POSTs ``{action:'add', subject}`` to this very endpoint.
+# WHY IT IS HERE. CM059 PR #24 renders a masthead control (the "tell Ostler
+# what you are into" affordance) that POSTs ``{action:'add', subject}`` to this very endpoint.
 # The allowlist above excludes "add" and ``validate_payload`` demanded a
 # ``card_id`` that a masthead control has no concept of, so a customer typing
 # an interest and pressing Add got HTTP 400 and a "not saved" line. The store
