@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,7 @@ RUNTIME_FILES = (
     "preferences/preference_fixture.json",
     "seed_fixture.json",
 )
-OLD_PROXY_COMMENT = "# a local proxy (Privoxy on Andy's Mac, measured 2026-09-08: every loopback"
+OLD_PROXY_COMMENT = re.compile(r"# a local proxy \(.*?measured \d{4}-\d{2}-\d{2}: every loopback")
 NEW_PROXY_COMMENT = "# a local proxy (measured: every loopback"
 JS_PREFIX = "window.YTD.personalization.part0 = "
 BUNDLE_README = """# Walk seed oracle bundle
@@ -124,8 +125,8 @@ def generate(source: Path, destination: Path, source_commit: str) -> None:
         else:
             shutil.copy2(src, destination / name)
     proxy = (source / "load_seed.py").read_text(encoding="utf-8")
-    if OLD_PROXY_COMMENT in proxy:
-        proxy = proxy.replace(OLD_PROXY_COMMENT, NEW_PROXY_COMMENT)
+    if OLD_PROXY_COMMENT.search(proxy):
+        proxy = OLD_PROXY_COMMENT.sub(NEW_PROXY_COMMENT, proxy)
     elif NEW_PROXY_COMMENT not in proxy:
         raise ValueError("load_seed.py proxy comment does not match the reviewed generator")
     (destination / "load_seed.py").write_text(proxy, encoding="utf-8")
