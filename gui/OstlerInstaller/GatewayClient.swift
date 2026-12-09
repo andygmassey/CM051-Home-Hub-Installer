@@ -7,7 +7,7 @@
 //   GET  http://localhost:8000/admin/paircode      (current code)
 //   POST http://localhost:8000/admin/paircode/new  (mint + rotate)
 //
-// GET needs no credential on localhost. POST mint requires X-Ostler-Owner.
+// GET accepts X-Ostler-Owner to retrieve a live owner envelope. POST mint requires it.
 //
 // BW-FIND-27 (2026-06-23): the GET path returns no `qr_payload`
 // when no code has been minted yet -- the steady state right after
@@ -47,7 +47,7 @@ enum GatewayClientError: Error {
     case emptyBody
     case invalidUTF8
     case malformedEnvelope(reason: String)
-    /// CB137: the owner secret could not be read, so the mint is not sent.
+    /// CB137: the owner secret could not be read, so the request is not sent.
     case ownerSecretUnavailable(reason: String)
 }
 
@@ -74,9 +74,9 @@ struct GatewayClient {
         self.requestTimeout = requestTimeout
     }
 
-    /// GET /admin/paircode, extract the §3.3 envelope from the
-    /// wrapper response, and return it as a JSON string ready for
-    /// the QR generator.
+    /// GET /admin/paircode with the existing owner secret, extract the §3.3
+    /// envelope and return it as JSON for the QR generator. This retrieves the
+    /// identical live owner envelope rather than rotating it on Refresh.
     ///
     /// Returns the §3.3 envelope JSON on success. Throws
     /// GatewayClientError for transport / status / body / shape
@@ -137,20 +137,18 @@ struct GatewayClient {
         req.timeoutInterval = requestTimeout
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        // CB137: minting is owner-only. Read the owner secret at call time
-        // and send it as X-Ostler-Owner. Fail closed: if it cannot be read,
-        // do not send the mint at all. The secret is never logged.
-        if fresh {
-            let owner: String
-            do {
-                owner = try Self.readOwnerSecret(from: ownerSecretURL)
-            } catch let err as GatewayClientError {
-                throw err
-            } catch {
-                throw GatewayClientError.ownerSecretUnavailable(reason: "owner_secret_unreadable")
-            }
-            req.setValue(owner, forHTTPHeaderField: "X-Ostler-Owner")
+        // CB137: mint and Refresh both use the existing owner secret. POST
+        // requires it; GET uses it to retrieve the live owner envelope without
+        // exposing that envelope to ungated callers. Never log the value.
+        let owner: String
+        do {
+            owner = try Self.readOwnerSecret(from: ownerSecretURL)
+        } catch let err as GatewayClientError {
+            throw err
+        } catch {
+            throw GatewayClientError.ownerSecretUnavailable(reason: "owner_secret_unreadable")
         }
+        req.setValue(owner, forHTTPHeaderField: "X-Ostler-Owner")
 
         let data: Data
         let response: URLResponse

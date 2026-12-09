@@ -1,9 +1,9 @@
 // OwnerSecretHeaderTest.swift
 //
-// CB137: the pair-code mint is owner-only. GatewayClient must send the owner
-// secret as X-Ostler-Owner on the POST mint, read at call time from
-// ~/.ostler/secrets/owner_token, and must not send the mint when the secret
-// cannot be read. Source-shape guard in the style of PairingQRAutoShowTest.
+// CB137: pair-code mint and owner Refresh use the existing owner secret.
+// GatewayClient sends X-Ostler-Owner on both requests, reads it at call time
+// from ~/.ostler/secrets/owner_token, and sends nothing when it is unavailable.
+// Source-shape guard in the style of PairingQRAutoShowTest.
 
 import XCTest
 @testable import OstlerInstaller
@@ -17,15 +17,15 @@ final class OwnerSecretHeaderTest: XCTestCase {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    func testMintSendsOwnerHeaderOnPostOnly() throws {
+    func testMintAndRefreshSendOwnerHeader() throws {
         let src = try loadGatewayClientSource()
         XCTAssertTrue(
             src.contains(#"req.setValue(owner, forHTTPHeaderField: "X-Ostler-Owner")"#),
-            "GatewayClient must send the owner secret as X-Ostler-Owner (CB137)."
+            "GatewayClient must send the owner secret on mint and Refresh (CB137)."
         )
-        XCTAssertTrue(
+        XCTAssertFalse(
             src.contains("if fresh {"),
-            "The owner header must be gated to the POST mint (fresh), not the GET read."
+            "The owner header must not be restricted to the POST mint; Refresh retrieves the live owner envelope."
         )
     }
 
@@ -41,11 +41,11 @@ final class OwnerSecretHeaderTest: XCTestCase {
         )
     }
 
-    func testMissingOwnerSecretFailsClosedBeforeSend() throws {
+    func testMissingOwnerSecretFailsClosedBeforeEitherRequest() throws {
         let src = try loadGatewayClientSource()
         XCTAssertTrue(
             src.contains("owner = try Self.readOwnerSecret(from: ownerSecretURL)"),
-            "The mint must read the owner secret before URLSession sends anything."
+            "Mint and Refresh must read the owner secret before URLSession sends anything."
         )
         XCTAssertTrue(
             src.contains("owner_secret_missing") && src.contains("owner_secret_empty"),
