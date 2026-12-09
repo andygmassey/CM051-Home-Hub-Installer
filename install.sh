@@ -17646,7 +17646,7 @@ if [[ ! -e "$OWNER_TOKEN_FILE" ]]; then
     if ! openssl rand -hex 32 > "$_owner_tmp"; then
         rm -f "$_owner_tmp"
         umask "$umask_owner_orig"
-        fail "Could not generate the owner token. Re-run the installer."
+        fail_with_code "ERR-14-STORE-OWNER-CREDENTIAL" "Could not generate the owner token. Re-run the installer."
     fi
     chmod 600 "$_owner_tmp"
     mv -f "$_owner_tmp" "$OWNER_TOKEN_FILE"

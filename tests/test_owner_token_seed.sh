@@ -25,6 +25,7 @@ run_block() {  # $1 = script file, $2 = secrets dir
     ok()   { :; }
     info() { :; }
     fail() { echo "FAIL-CALLED: $*" >&2; exit 99; }
+    fail_with_code() { fail "$@"; }
     SECRETS_DIR="$2"
     umask 022              # the installer's ambient umask; the block must still win
     # shellcheck disable=SC1090
