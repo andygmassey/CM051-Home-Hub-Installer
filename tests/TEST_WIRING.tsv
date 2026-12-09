@@ -725,6 +725,7 @@ test_owner_language_from_installer.sh	WIRED	.github/workflows/tests-unwired-swee
 test_owner_name_id_never_empty.sh	WIRED	.github/workflows/tests-unwired-sweep-mz.yml
 test_owner_node_is_minted_and_read.py	WIRED	.github/workflows/owner-node-is-minted.yml
 test_owner_score_instrument_is_valid.sh	WIRED	.github/workflows/owner-score-instrument.yml
+test_owner_token_seed.sh	WIRED	.github/workflows/secrets-dir-mode.yml
 test_oxigraph_proxy_credential.sh	WIRED	.github/workflows/store-host-exposure.yml
 test_parser_claims_do_not_cross_services.py	WIRED	.github/workflows/parser-claim-separation.yml
 test_passive_plays_are_not_likes.py	WIRED	.github/workflows/misclassified-things.yml
@@ -1252,6 +1253,7 @@ gui/OstlerInstallerTests/OnboardingButtonFooterProofTests.swift	WIRED	.github/wo
 gui/OstlerInstallerTests/OnboardingQuestionViewSnapshotTests.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/OnboardingQuestionXOfYTests.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/OpenWikiDeepLinkTests.swift	WIRED	.github/workflows/swift-tests.yml
+gui/OstlerInstallerTests/OwnerSecretHeaderTest.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/PairingFailureMessageTests.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/PairingQRAutoShowTest.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/PassphraseMismatchUXTests.swift	WIRED	.github/workflows/swift-tests.yml
