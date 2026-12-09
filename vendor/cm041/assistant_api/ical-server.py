@@ -5839,7 +5839,36 @@ def _hygiene_weight(uri: str, verdicts: dict, fallback: float) -> float:
     return fallback
 
 
-def _hygiene_drop_retired(fact_rows):
+def _levels_for(subject_var, uris):
+    """Privacy level per subject IRI, read with ONE query scoped to those subjects.
+
+    Two-phase reads (2026-11-19): the caller first selects its rows WITHOUT a
+    privacy level, then asks here for the levels of exactly those subjects.
+    The scope goes INSIDE the level subquery (pwg_privacy.sparql_effective_level
+    subjects=), so the store is not aggregated per call. Returns {iri: level}
+    with absent subjects missing, which is the same as an unbound OPTIONAL.
+    """
+    iris = sorted({u for u in uris if u})
+    out = {}
+    for i in range(0, len(iris), 500):
+        chunk = iris[i:i + 500]
+        sparql = (
+            'PREFIX pwg: <{ns}>\n'
+            'SELECT ?{s} ?lvl WHERE {{\n'
+            '  VALUES ?{s} {{ {vals} }}\n'
+            '  {opt}\n'
+            '}}'.format(
+                ns=PWG_NS, s=subject_var,
+                vals=" ".join("<%s>" % u for u in chunk),
+                opt=_pr.optional_level(subject_var, "lvl", subjects=chunk))
+        )
+        for row in _sparql_select(sparql):
+            if row.get("lvl") is not None:
+                out[row[subject_var]] = row["lvl"]
+    return out
+
+
+def _hygiene_drop_retired(fact_rows, overlay=None):
     """Drop the fact rows the Memory-Hygiene pass retired.
 
     Read-side consumer for the person-page fact lists (``person_context`` /
@@ -5858,7 +5887,7 @@ def _hygiene_drop_retired(fact_rows):
     absence of a verdict means "active" per the hygiene contract. Never
     raises.
     """
-    hygiene, verdicts = _hygiene_overlay()
+    hygiene, verdicts = overlay if overlay is not None else _hygiene_overlay()
     if hygiene is None or not verdicts:
         return fact_rows
     return [
@@ -5996,9 +6025,8 @@ def _query_operator_career_facts(outbound: bool = False, destination=None) -> li
         rows = _sparql_select(
             'PREFIX pwg: <{ns}>\n'
             'SELECT ?fact ?org ?title ?startDate ?endDate ?factText ?conf '
-            '?fpriv ?ownerPriv '
             'WHERE {{\n'
-            '  ?fact a pwg:PersonFact ; pwg:aboutPerson <{user}> ; '
+            '  ?fact pwg:aboutPerson <{user}> ; a pwg:PersonFact ; '
             'pwg:factType "career_position" .\n'
             '  OPTIONAL {{ ?fact pwg:organization ?org }}\n'
             '  OPTIONAL {{ ?fact pwg:jobTitle ?title }}\n'
@@ -6006,13 +6034,16 @@ def _query_operator_career_facts(outbound: bool = False, destination=None) -> li
             '  OPTIONAL {{ ?fact pwg:endDate ?endDate }}\n'
             '  OPTIONAL {{ ?fact pwg:factText ?factText }}\n'
             '  OPTIONAL {{ ?fact pwg:confidence ?conf }}\n'
-            '  {pf_fact}\n'
-            '  {pf_owner}\n'
             '  FILTER NOT EXISTS {{ ?fact pwg:validTo ?vt }}\n'
-            '}}'.format(ns=PWG_NS, user=USER_URI,
-                        pf_fact=_pr.optional_level("fact", "fpriv"),
-                        pf_owner=_pr.optional_level_iri(USER_URI, "ownerPriv"))
+            '}}'.format(ns=PWG_NS, user=USER_URI)
         )
+        # Phase 2: levels of exactly these facts and of the operator node, each
+        # scoped (see _levels_for). Same values the old OPTIONALs bound.
+        _flv = _levels_for("fact", [_r["fact"] for _r in rows])
+        _olv = _levels_for("person", [USER_URI]).get(USER_URI)
+        for _r in rows:
+            _r["fpriv"] = _flv.get(_r["fact"])
+            _r["ownerPriv"] = _olv
     except Exception:
         return []
     if outbound:
@@ -7020,13 +7051,16 @@ def person_context(name, destination=None):
         '  OPTIONAL {{ ?person pwg:lastContactIMessage ?lcIMessage }}\n'
         '  OPTIONAL {{ ?person pwg:notes ?notes }}\n'
         '  OPTIONAL {{ ?person pwg:birthday ?bday }}\n'
-        '  {pf_person}\n'
-        '}} LIMIT 50').format(ns=PWG_NS, q=esc,
-                             pf_person=_pr.optional_level("person", "priv"))
+        '}} LIMIT 50').format(ns=PWG_NS, q=esc)
     )
     if not persons:
         return {"query": name, "found": False,
                 "message": "No person found matching '{}'.".format(name)}
+    # Phase 2 (two-phase read): the levels of exactly these persons.
+    _plv = _levels_for("person", [_r["person"] for _r in persons])
+    for _r in persons:
+        _r["priv"] = _plv.get(_r["person"])
+    _hyg = None   # hygiene overlay: loaded once per request, not per person
 
     # Merged-name search (v1.0.107, Mini16 #27). A contact merge retires the
     # human-named nodes (pwg:RetiredPerson + pwg:mergedInto <survivor>) and
@@ -7158,11 +7192,10 @@ def person_context(name, destination=None):
         # selected so the Memory-Hygiene overlay can be keyed per fact.
         facts = _sparql_select(
             'PREFIX pwg: <{ns}>\n'
-            'SELECT ?f ?text ?fpriv WHERE {{\n'
-            '  ?f a pwg:PersonFact ; pwg:aboutPerson <{uri}> ; pwg:factText ?text .\n'
-            '  {pf_f}\n'
+            'SELECT ?f ?text WHERE {{\n'
+            '  ?f pwg:aboutPerson <{uri}> ; a pwg:PersonFact ; pwg:factText ?text .\n'
             '  FILTER NOT EXISTS {{ ?f pwg:validTo ?end }}\n'
-            '}}'.format(ns=PWG_NS, uri=uri, pf_f=_pr.optional_level("f", "fpriv"))
+            '}}'.format(ns=PWG_NS, uri=uri)
         )
         if facts:
             # Memory-Hygiene overlay (LEFT JOIN <urn:ostler:hygiene>): drop any
@@ -7172,7 +7205,12 @@ def person_context(name, destination=None):
             # so a person page must honour the same verdicts the memory tab
             # does. Empty overlay (hygiene never run / Oxigraph down) => the
             # list is unchanged; the reader never raises.
-            facts = _hygiene_drop_retired(facts)
+            _flv = _levels_for("f", [_f["f"] for _f in facts])
+            for _f in facts:
+                _f["fpriv"] = _flv.get(_f["f"])
+            if _hyg is None:
+                _hyg = _hygiene_overlay()
+            facts = _hygiene_drop_retired(facts, _hyg)
             visible = _pr.outbound_filter(
                 [{"text": f["text"], "privacy_level": f.get("fpriv")}
                  for f in facts],
@@ -7199,14 +7237,15 @@ def person_context(name, destination=None):
         # the filter, so hidden rows cannot crowd visible ones out.
         meetings = _sparql_select(
             'PREFIX pwg: <{ns}>\n'
-            'SELECT ?m ?summary ?date ?location ?mpriv WHERE {{\n'
-            '  ?m a pwg:Meeting ; pwg:meetingAttendee <{uri}> ; pwg:meetingSummary ?summary .\n'
+            'SELECT ?m ?summary ?date ?location WHERE {{\n'
+            '  ?m pwg:meetingAttendee <{uri}> ; a pwg:Meeting ; pwg:meetingSummary ?summary .\n'
             '  OPTIONAL {{ ?m pwg:meetingDate ?date }}\n'
             '  OPTIONAL {{ ?m pwg:meetingLocation ?location }}\n'
-            '  {pf_m}\n'
-            '}} ORDER BY DESC(?date) LIMIT 50'.format(ns=PWG_NS, uri=uri,
-                                                       pf_m=_pr.optional_level("m", "mpriv"))
+            '}} ORDER BY DESC(?date) LIMIT 50'.format(ns=PWG_NS, uri=uri)
         )
+        _mlv = _levels_for("m", [_m["m"] for _m in meetings])
+        for _m in meetings:
+            _m["mpriv"] = _mlv.get(_m["m"])
         visible_meetings = []
         for m in meetings:
             level = _effective_privacy_level(m.get("mpriv"), person.get("priv"))
@@ -7235,15 +7274,13 @@ def person_context(name, destination=None):
         # not `read_across_graphs` (not available in this tree's vendored
         # identity_resolver; see the note above `_graph_scoped`).
         signals = _sparql_select(
-            'SELECT ?warmth ?trust ?observedAt ?spriv WHERE {\n'
+            'SELECT ?signal ?warmth ?trust ?observedAt WHERE {\n'
             + (
                 '  ?signal <urn:ostler:about> ?person .\n'
                 '  ?signal <urn:ostler:warmth> ?warmth .\n'
                 '  ?signal <urn:ostler:trust> ?trust .\n'
                 '  ?signal <urn:ostler:observedAt> ?observedAt .\n'
-                '  {pf_spriv}\n'
-                '  FILTER(CONTAINS(STR(?person), "{slug}"))\n'.format(
-                    slug=person_slug, pf_spriv=_pr.optional_level("signal", "spriv"))
+                '  FILTER(CONTAINS(STR(?person), "{slug}"))\n'.format(slug=person_slug)
             )
             + '\n} ORDER BY DESC(?observedAt) LIMIT 10'
         )
@@ -7283,6 +7320,9 @@ def person_context(name, destination=None):
         # When everything returned is hidden the field is OMITTED rather than
         # emitted empty: `if signals:` guards the assignment below. An absence
         # a consumer can see is not the same as a false claim of no warmth.
+        _slv = _levels_for("signal", [_s["signal"] for _s in signals])
+        for _s in signals:
+            _s["spriv"] = _slv.get(_s["signal"])
         signals = _pr.outbound_filter(
             [dict(_s, privacy_level=_s.get("spriv")) for _s in signals],
             owner_level=person.get("priv"),
@@ -7450,10 +7490,15 @@ def person_enrichment(slug, destination=None):
             '  OPTIONAL {{ <{uri}> pwg:lastContactIMessage ?lcIMessage }}\n'
             '  OPTIONAL {{ <{uri}> pwg:notes ?notes }}\n'
             '  OPTIONAL {{ <{uri}> pwg:birthday ?bday }}\n'
-            '  {pf_priv}\n'
-            '}} LIMIT 1'.format(ns=PWG_NS, uri=person_uri,
-                                pf_priv=_pr.optional_level_iri(person_uri, "priv"))
+            '}} LIMIT 1'.format(ns=PWG_NS, uri=person_uri)
         )
+        # Two-phase (2026-11-19): the person's level, read scoped to this person.
+        _plv = _levels_for("person", [person_uri]).get(person_uri)
+        # The core row is all OPTIONALs: one solution in SPARQL, which some
+        # engines return as zero rows. The level must survive either way.
+        if not rows:
+            rows = [{}]
+        rows[0]["priv"] = _plv
     except Exception as exc:
         return {
             "found": False,
@@ -7552,12 +7597,14 @@ def person_enrichment(slug, destination=None):
         # selected so the overlay can be keyed per fact.
         facts = _sparql_select(
             'PREFIX pwg: <{ns}>\n'
-            'SELECT ?f ?text ?fpriv WHERE {{\n'
-            '  ?f a pwg:PersonFact ; pwg:aboutPerson <{uri}> ; pwg:factText ?text .\n'
-            '  {pf_f}\n'
+            'SELECT ?f ?text WHERE {{\n'
+            '  ?f pwg:aboutPerson <{uri}> ; a pwg:PersonFact ; pwg:factText ?text .\n'
             '  FILTER NOT EXISTS {{ ?f pwg:validTo ?end }}\n'
-            '}}'.format(ns=PWG_NS, uri=person_uri, pf_f=_pr.optional_level("f", "fpriv"))
+            '}}'.format(ns=PWG_NS, uri=person_uri)
         )
+        _flv = _levels_for("f", [_f["f"] for _f in facts])
+        for _f in facts:
+            _f["fpriv"] = _flv.get(_f["f"])
         if facts:
             # Drop facts the hygiene pass retired before the L3 filter (same
             # verdicts the memory tab and person_context honour). Empty
@@ -7583,14 +7630,15 @@ def person_enrichment(slug, destination=None):
         # carries privacy_level. LIMIT applies to VISIBLE rows.
         meetings = _sparql_select(
             'PREFIX pwg: <{ns}>\n'
-            'SELECT ?m ?summary ?date ?location ?mpriv WHERE {{\n'
-            '  ?m a pwg:Meeting ; pwg:meetingAttendee <{uri}> ; pwg:meetingSummary ?summary .\n'
+            'SELECT ?m ?summary ?date ?location WHERE {{\n'
+            '  ?m pwg:meetingAttendee <{uri}> ; a pwg:Meeting ; pwg:meetingSummary ?summary .\n'
             '  OPTIONAL {{ ?m pwg:meetingDate ?date }}\n'
             '  OPTIONAL {{ ?m pwg:meetingLocation ?location }}\n'
-            '  {pf_m}\n'
-            '}} ORDER BY DESC(?date) LIMIT 50'.format(ns=PWG_NS, uri=person_uri,
-                                                       pf_m=_pr.optional_level("m", "mpriv"))
+            '}} ORDER BY DESC(?date) LIMIT 50'.format(ns=PWG_NS, uri=person_uri)
         )
+        _mlv = _levels_for("m", [_m["m"] for _m in meetings])
+        for _m in meetings:
+            _m["mpriv"] = _mlv.get(_m["m"])
         visible_meetings = []
         for m in meetings:
             level = _effective_privacy_level(m.get("mpriv"), row.get("priv"))
@@ -7617,18 +7665,19 @@ def person_enrichment(slug, destination=None):
         # not `read_across_graphs` (not available in this tree's vendored
         # identity_resolver; see the note above `_graph_scoped`).
         signals = _sparql_select(
-            'SELECT ?warmth ?trust ?observedAt ?spriv WHERE {\n'
+            'SELECT ?signal ?warmth ?trust ?observedAt WHERE {\n'
             + (
                 '  ?signal <urn:ostler:about> ?person .\n'
                 '  ?signal <urn:ostler:warmth> ?warmth .\n'
                 '  ?signal <urn:ostler:trust> ?trust .\n'
                 '  ?signal <urn:ostler:observedAt> ?observedAt .\n'
-                '  {pf_spriv}\n'
-                '  FILTER(CONTAINS(STR(?person), "{slug}"))\n'.format(
-                    slug=slug, pf_spriv=_pr.optional_level("signal", "spriv"))
+                '  FILTER(CONTAINS(STR(?person), "{slug}"))\n'.format(slug=slug)
             )
             + '\n} ORDER BY DESC(?observedAt) LIMIT 10'
         )
+        _slv = _levels_for("signal", [_s["signal"] for _s in signals])
+        for _s in signals:
+            _s["spriv"] = _slv.get(_s["signal"])
         # 🔴 THE LEVEL IS urn:ostler:privacyLevel, NOT pwg:privacyLevel.
         # The facts path ~45 lines up joins pwg:privacyLevel, and copying that
         # predicate here matches NOTHING: measured on the box, 471 of 471
@@ -7906,24 +7955,21 @@ def _person_timeline_body(person_uri, pname, slug, limit=50, days=None, destinat
         # withholds. The person's level is read here (this route did not
         # read it before); if that read fails the meetings source degrades
         # rather than serving unlabelled rows.
-        owner_rows = _sparql_select(
-            'PREFIX pwg: <{ns}>\n'
-            'SELECT ?priv WHERE {{ {pf} }} LIMIT 1'
-            .format(ns=PWG_NS, uri=person_uri,
-                    pf=_pr.optional_level_iri(person_uri, "priv"))
-        )
-        owner_level = owner_rows[0].get("priv") if owner_rows else None
+        # Two-phase (2026-11-19): the person's level and each meeting's level
+        # are read in subject-scoped queries after the rows are known.
+        owner_level = _levels_for("person", [person_uri]).get(person_uri)
         meetings = _sparql_select(
             'PREFIX pwg: <{ns}>\n'
-            'SELECT ?m ?summary ?date ?location ?mpriv WHERE {{\n'
-            '  ?m a pwg:Meeting ; pwg:meetingAttendee <{uri}> ; '
+            'SELECT ?m ?summary ?date ?location WHERE {{\n'
+            '  ?m pwg:meetingAttendee <{uri}> ; a pwg:Meeting ; '
             'pwg:meetingSummary ?summary .\n'
             '  OPTIONAL {{ ?m pwg:meetingDate ?date }}\n'
             '  OPTIONAL {{ ?m pwg:meetingLocation ?location }}\n'
-            '  {pf_m}\n'
-            '}} ORDER BY DESC(?date)'.format(ns=PWG_NS, uri=person_uri,
-                                             pf_m=_pr.optional_level("m", "mpriv"))
+            '}} ORDER BY DESC(?date)'.format(ns=PWG_NS, uri=person_uri)
         )
+        _mlv = _levels_for("m", [_m["m"] for _m in meetings])
+        for _m in meetings:
+            _m["mpriv"] = _mlv.get(_m["m"])
         for m in meetings:
             level = _effective_privacy_level(m.get("mpriv"), owner_level)
             # The meeting's OWN level goes to the gate beside the owner's, so a
@@ -7958,17 +8004,25 @@ def _person_timeline_body(person_uri, pname, slug, limit=50, days=None, destinat
         # Same named-graph problem as the warmth reader: CM048's facts are
         # not in the default graph. DISTINCT already collapses a row that
         # matches in both arms of the UNION.
-        conv_rows = _sparql_select(
-            'SELECT DISTINCT ?conv ?date ?fpriv WHERE {\n'
+        _cfacts = _sparql_select(
+            'SELECT DISTINCT ?fact ?conv ?date WHERE {\n'
             + (
                 '  ?fact <urn:ostler:about> <{uri}> ; '
                 '<urn:ostler:fromConversation> ?conv .\n'
-                '  OPTIONAL {{ ?conv <urn:ostler:date> ?date }}\n'
-                '  {pf_fpriv}\n'.format(
-                    uri=person_uri, pf_fpriv=_pr.optional_level("fact", "fpriv"))
+                '  OPTIONAL {{ ?conv <urn:ostler:date> ?date }}\n'.format(uri=person_uri)
             )
             + '\n}'
         )
+        # Phase 2 (two-phase read, CM041 #309): a conversation row inherits each
+        # fact's own level; the distinct (conv, date, level) rows are the set the
+        # single query produced.
+        _clv = _levels_for("fact", [_c["fact"] for _c in _cfacts])
+        conv_rows, _seen_rows = [], set()
+        for _c in _cfacts:
+            _key = (_c.get("conv"), _c.get("date"), _clv.get(_c["fact"]))
+            if _key not in _seen_rows:
+                _seen_rows.add(_key)
+                conv_rows.append({"conv": _key[0], "date": _key[1], "fpriv": _key[2]})
         # Same L3 filter the facts path uses, on the SAME predicate the data
         # actually carries: urn:ostler:privacyLevel, not pwg:. Measured on the
         # box: 1462 urn:ostler:Fact nodes, 1369 L0 / 88 L1 / 5 L2 / 0 L3, and
@@ -9040,6 +9094,40 @@ def _displayable_phone(value):
         return False
 
 
+def _named_row_has_service_evidence(name, addresses=()):
+    """True when a NAMED row with no person card carries POSITIVE service evidence:
+    an address whose local part is a role or no-reply mailbox, or a service phrase
+    from the existing list. Name shape alone is never evidence (Archie 2026-11-20:
+    "JANE DOE" and "Alex Doe - Plumber" stay people)."""
+    for a in [name or ""] + list(addresses or []):
+        a = (a or "").strip().lower()
+        if "@" in a and _SERVICE_MAILBOX_LOCAL_RE.match(a.split("@", 1)[0]):
+            return True
+    return bool(_SERVICE_NAME_PHRASE_RE.search(name or ""))
+
+
+def people_row_hidden_as_service(name, *, has_card, contact_type, named=False, addresses=()):
+    """True when the People list must hide this row as a service or organisation.
+
+    CB137, Archie 2026-11-20 (final): a business card is always hidden. A person
+    card the owner made always shows. A row with a given or family name and no
+    person card is hidden only on positive service evidence (a role or no-reply
+    mailbox, or a service phrase); name shape never excludes it. An unnamed row
+    keeps the organisation and service-shape checks.
+    """
+    if contact_type == "business":
+        return True
+    if has_card and contact_type == "person":
+        return False
+    if named:
+        return _named_row_has_service_evidence(name, addresses)
+    if _is_organisation_name(name):
+        return True
+    return bool(_is_automated_or_service_name(name)
+                or _is_service_mailbox_name(name))
+
+
+
 def people_list(sort=None, ceiling=10000):
     """List every person in the Qdrant `people` collection for the Hub.
 
@@ -9266,14 +9354,14 @@ def people_list(sort=None, ceiling=10000):
         # 4 other named records. Those rules now apply to records with no
         # given/family name only; a legal-form suffix on a named record is
         # still caught by _is_non_human_person (F7), which is evidence-based.
-        _has_person_name = bool(given or family)
-        # Cut #15: a STRONG organisation word outranks even a card.
-        if not _has_person_name and _is_organisation_name(name):
-            continue
-        if not has_contacts_card and not _has_person_name and (
-            _is_automated_or_service_name(name)
-            or _is_service_mailbox_name(name)
-        ):
+        # CB137 (Archie 2026-11-20): only a PERSON card exempts a row from the
+        # service checks. A named row with no person card is checked too.
+        if people_row_hidden_as_service(
+                name, has_card=has_contacts_card,
+                contact_type=p.get("contact_type"),
+                named=bool(given or family),
+                addresses=list(p.get("emails") or [])
+                + list(ident_by_uri.get(uri, {}).get("email", []))):
             continue
 
         # Round 4 (Archie's second screen-read): a bare-email-shaped name
@@ -10599,14 +10687,18 @@ def _timeline_from_graph(past_days=730, limit=200, start=None, end=None,
             '(GROUP_CONCAT(DISTINCT ?name; SEPARATOR="|") AS ?attendees)'
             + level_select + '\n'
             'WHERE {{\n'
-            '  ?m a pwg:Meeting ; pwg:meetingDate ?date .\n'
+            '  {{\n'
+            '    SELECT ?m ?date WHERE {{\n'
+            '      ?m a pwg:Meeting ; pwg:meetingDate ?date .\n'
+            '      FILTER(?date >= "{cutoff}"){start_f}{end_f}\n'
+            '    }} ORDER BY {order}(?date) LIMIT {limit}\n'
+            '  }}\n'
             '  OPTIONAL {{ ?m pwg:meetingAttendee ?p . ?p pwg:displayName ?name }}\n'
             '  OPTIONAL {{ ?m pwg:meetingSummary ?summary }}\n'
             '  OPTIONAL {{ ?m pwg:meetingLocation ?location }}\n'
             '  OPTIONAL {{ ?m pwg:meetingAllDay ?allDay }}\n'
             + level_where +
-            '  FILTER(?date >= "{cutoff}"){start_f}{end_f}\n'
-            '}} GROUP BY ?m ?date ORDER BY {order}(?date) LIMIT {limit}').format(
+            '}} GROUP BY ?m ?date ORDER BY {order}(?date)').format(
                 ns=PWG_NS, cutoff=cutoff, limit=max(1, limit),
                 # Window bounds (#106c). `start` is EXCLUSIVE (the newest day
                 # the client already holds), `end` is EXCLUSIVE (the oldest).
@@ -10880,6 +10972,48 @@ def _timeline_photos(past_days=730, limit=200, destination=None):
 
 
 
+_TIMELINE_SENTINEL_SOURCE = {
+    "calendar_error": "calendar",
+    "meeting_error": "meetings",
+    "conversation_error": "conversations",
+    "photos_error": "photos",
+}
+_TIMELINE_DEGRADED_COPY = {
+    "meetings": "Meetings could not be loaded just now, so they are missing from this list.",
+    "conversations": "Conversations could not be loaded just now, so they are missing from this list.",
+    "photos": "Photos could not be loaded just now, so they are missing from this list.",
+    "calendar": "Calendar events could not be loaded just now.",
+}
+
+
+def _cap_interleaved(items, limit, newest_first=True):
+    """Rows capped at ``limit``, round-robin across sources (CB136).
+
+    With a plain sort-then-slice, one large source (a photo day per day for years)
+    fills the whole cap and meetings or conversations never appear. Each source keeps
+    its own order; the sources take turns until the cap is full. ``newest_first``
+    False gives the ascending order a forward page needs.
+    """
+    ordered = sorted(items, key=lambda i: i.get("date") or "", reverse=newest_first)
+    if not limit:
+        return ordered
+    buckets = {}
+    order = []
+    for it in ordered:
+        fam = it.get("kind") or "other"
+        if fam not in buckets:
+            buckets[fam] = []
+            order.append(fam)
+        buckets[fam].append(it)
+    out = []
+    while len(out) < limit and any(buckets.values()):
+        for fam in order:
+            if buckets[fam] and len(out) < limit:
+                out.append(buckets[fam].pop(0))
+    out.sort(key=lambda i: i.get("date") or "", reverse=newest_first)
+    return out
+
+
 def api_timeline(days=7, past_days=730, limit=200, before=None, after=None,
                  outbound=False, destination=None):
     """Mainly-historic life timeline: past meetings/events + a short forward look.
@@ -11004,9 +11138,18 @@ def api_timeline(days=7, past_days=730, limit=200, before=None, after=None,
     # request must not re-emit it (duplicates) or leak outside its window.
     if before or after:
         items = [i for i in items if i.get("kind") != "calendar"]
-    items.sort(key=lambda i: i.get("date") or "", reverse=not forward)
-    if limit:
-        items = items[:limit]
+    # CB136: a source that failed is a NAMED degraded state, never silently
+    # dropped (its sentinel has no date, so the cap used to be able to drop it).
+    # The cap is per source, round-robin, so one large source (photo days) cannot
+    # starve meetings and conversations. Forward pages keep ascending order.
+    # The error sentinels stay in items with their source (CM051 #2565: every item
+    # names its source; tests/test_timeline_entries_carry_source.py), and are exempt
+    # from the cap, so a failed source is never cut from the response.
+    sentinel_rows = [it for it in items if it.get("kind") in _TIMELINE_SENTINEL_SOURCE]
+    degraded = [{"source": _TIMELINE_SENTINEL_SOURCE[it["kind"]],
+                 "reason": str(it.get("error") or "")[:200]} for it in sentinel_rows]
+    kept = [it for it in items if it.get("kind") not in _TIMELINE_SENTINEL_SOURCE]
+    items = _cap_interleaved(kept, limit, newest_first=not forward) + sentinel_rows
     items.sort(key=lambda i: i.get("date") or "", reverse=True)
 
     # CM031 PWG Companion decodes `entries: [{type, timestamp, title,
@@ -11069,8 +11212,15 @@ def api_timeline(days=7, past_days=730, limit=200, before=None, after=None,
             "title_verbatim": source == TIMELINE_SOURCE_CALENDAR,
         })
 
+    # CB136: a named degraded state per failed source, beside the events. Notices
+    # are not entries: an entry is an event with a source (test_timeline_entries_carry_source).
+    degraded_notices = [{"source": d["source"],
+                         "title": _TIMELINE_DEGRADED_COPY.get(d["source"], "Part of the timeline is unavailable right now")}
+                        for d in degraded]
+
     return {
         "items": items,
+        "degraded": degraded_notices,
         "photos_error": photo_err,
         "entries": entries,
         "days": days,

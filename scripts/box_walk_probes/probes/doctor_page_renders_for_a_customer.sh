@@ -135,8 +135,98 @@ _probe_http() {
     esac
 }
 
-_probe_body() {
-    box_run_v "/usr/bin/curl -s --noproxy '*' --max-time ${2:-12} '${1}'"
+_PAGE_WORK_DIR=""
+_PAGE_BODY_FILE=""
+_PAGE_BYTES=0
+_PAGE_CONTENT_LENGTH=""
+_PAGE_EVIDENCE=""
+_PAGE_SHA=""
+
+_doctor_page_cleanup() {
+    if [ -n "${_PAGE_WORK_DIR}" ]; then
+        rm -rf "${_PAGE_WORK_DIR}"
+    fi
+}
+trap _doctor_page_cleanup EXIT
+
+# ONE request for status and body. The remote shell records curl's own exit
+# code and the final Content-Length header, then base64-encodes the body so
+# neither ssh nor command substitution can silently truncate HTML bytes.
+_probe_page() {
+    local out box_rc meta rest expected remote_bytes body_line encoded
+    _HTTP_CODE="000"
+    _CURL_RC="transport"
+    _PAGE_BODY_FILE=""
+    _PAGE_BYTES=0
+    _PAGE_CONTENT_LENGTH=""
+
+    _PAGE_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/doctor-page.XXXXXX")" || return
+    out="$(box_run_v "d=\$(mktemp -d) || exit 125; trap 'rm -rf \"\$d\"' EXIT; : > \"\$d/body\"; : > \"\$d/headers\"; : > \"\$d/code\"; /usr/bin/curl -sS --noproxy '*' --max-time ${2:-12} -D \"\$d/headers\" -o \"\$d/body\" -w '%{http_code}' '${1}' > \"\$d/code\"; r=\$?; c=\$(/bin/cat \"\$d/code\"); [ -n \"\$c\" ] || c=000; expected=\$(/usr/bin/tr -d '\r' < \"\$d/headers\" | /usr/bin/awk 'tolower(\$1) == \"content-length:\" { value = \$2 } END { if (value ~ /^[0-9]+$/) print value; else print \"-\" }'); bytes=\$(/usr/bin/wc -c < \"\$d/body\" | /usr/bin/tr -d ' '); printf '__DOCTOR_PAGE_META__ %s %s %s %s\n' \"\$c\" \"\$r\" \"\$expected\" \"\$bytes\"; printf '__DOCTOR_PAGE_BODY__ '; /usr/bin/base64 < \"\$d/body\" | /usr/bin/tr -d '\n'; printf '\n__DOCTOR_PAGE_END__\n'")"
+    box_rc=$?
+    if [ "${box_rc}" -ne 0 ]; then
+        _CURL_RC="${box_rc}"
+        return
+    fi
+
+    meta="$(printf '%s\n' "${out}" | /usr/bin/sed -n 's/^__DOCTOR_PAGE_META__ //p' | /usr/bin/tail -n 1)"
+    case "${meta}" in
+        [0-9][0-9][0-9]\ [0-9]*\ *\ [0-9]*)
+            _HTTP_CODE="${meta%% *}"
+            rest="${meta#* }"
+            _CURL_RC="${rest%% *}"
+            rest="${rest#* }"
+            expected="${rest%% *}"
+            remote_bytes="${rest##* }"
+            ;;
+        *)
+            _HTTP_CODE="000"
+            _CURL_RC="transport"
+            return
+            ;;
+    esac
+    case "${_CURL_RC}" in
+        ''|*[!0-9]*) _HTTP_CODE="000"; _CURL_RC="transport"; return ;;
+    esac
+    case "${expected}" in
+        -) ;;
+        ''|*[!0-9]*) _HTTP_CODE="000"; _CURL_RC="transport"; return ;;
+    esac
+    case "${remote_bytes}" in
+        ''|*[!0-9]*) _HTTP_CODE="000"; _CURL_RC="transport"; return ;;
+    esac
+
+    body_line="$(printf '%s\n' "${out}" | /usr/bin/grep '^__DOCTOR_PAGE_BODY__ ' | /usr/bin/tail -n 1)"
+    if [ -z "${body_line}" ] || ! printf '%s\n' "${out}" | /usr/bin/grep -q '^__DOCTOR_PAGE_END__$'; then
+        _HTTP_CODE="000"
+        _CURL_RC="transport"
+        return
+    fi
+    encoded="${body_line#__DOCTOR_PAGE_BODY__ }"
+    _PAGE_BODY_FILE="${_PAGE_WORK_DIR}/doctor.html"
+    if ! printf '%s' "${encoded}" | /usr/bin/base64 -D > "${_PAGE_BODY_FILE}"; then
+        _HTTP_CODE="000"
+        _CURL_RC="transport"
+        _PAGE_BODY_FILE=""
+        return
+    fi
+    _PAGE_BYTES="$(/usr/bin/wc -c < "${_PAGE_BODY_FILE}" | /usr/bin/tr -d ' ')"
+    if [ "${_PAGE_BYTES}" != "${remote_bytes}" ]; then
+        _HTTP_CODE="000"
+        _CURL_RC="transport"
+        return
+    fi
+    _PAGE_CONTENT_LENGTH="${expected}"
+}
+
+_preserve_page_evidence() {
+    local evidence_dir
+    evidence_dir="$(walk_screens_dir)/doctor-page"
+    if ! mkdir -p "${evidence_dir}" || ! cp "${_PAGE_BODY_FILE}" "${evidence_dir}/doctor.html"; then
+        return 1
+    fi
+    _PAGE_EVIDENCE="${evidence_dir}/doctor.html"
+    _PAGE_SHA="$(/usr/bin/shasum -a 256 "${_PAGE_EVIDENCE}" | /usr/bin/awk '{print $1}')"
+    [ -n "${_PAGE_SHA}" ]
 }
 
 run_probe() {
@@ -167,32 +257,42 @@ run_probe() {
         probe_cannot_run "a server ANSWERED on ${base}/api/v1/sources from ${issued} with HTTP ${_HTTP_CODE}, not 200. The service is listening and responding, so this is the control surface being unhealthy rather than an unreachable Doctor -- but with the control off 200, nothing about the PAGE is measurable."
     fi
 
-    local code rc body bytes
-    _probe_http "${base}/doctor"
+    local code rc bytes
+    _probe_page "${base}/doctor"
     code="${_HTTP_CODE}"
     rc="${_CURL_RC}"
-    body="$(_probe_body "${base}/doctor")"
-    bytes="${#body}"
+    bytes="${_PAGE_BYTES}"
 
     if [ "${rc}" != "0" ]; then
         probe_examined 2 "two requests issued from ${issued}: /api/v1/sources answered 200, then GET /doctor"
-        probe_cannot_run "/api/v1/sources answered 200 from ${issued}, so the Doctor IS serving, but GET /doctor produced no HTTP response at all: $(_curl_rc_meaning "${rc}"). A read that did not complete is not a verdict on the page."
+        probe_cannot_run "/api/v1/sources answered 200 from ${issued}, so the Doctor IS serving, but GET /doctor did not complete: $(_curl_rc_meaning "${rc}"). A read that did not complete is not a verdict on the page."
+    fi
+
+    if [ "${_PAGE_CONTENT_LENGTH}" != "-" ] && [ "${bytes}" -lt "${_PAGE_CONTENT_LENGTH}" ]; then
+        probe_examined 2 "two requests issued from ${issued}: /api/v1/sources answered 200, then GET /doctor"
+        probe_cannot_run "GET /doctor from ${issued} was a Content-Length short read: the server declared ${_PAGE_CONTENT_LENGTH} bytes but only ${bytes} arrived. A read that did not complete is not a verdict on the page."
     fi
 
     if [ "${code}" != "200" ]; then
-        probe_examined 1 "GET /doctor from ${issued}, with /api/v1/sources confirmed 200 in the same run"
-        probe_fail "a customer opening the Doctor gets HTTP ${code} and ${bytes} bytes. The data endpoint behind it answers 200 from ${issued}, so this is the PAGE failing, not the box."
+        probe_examined 2 "GET /doctor from ${issued}, with /api/v1/sources confirmed 200 in the same run"
+        if ! _preserve_page_evidence; then
+            probe_cannot_run "GET /doctor answered HTTP ${code}, but the response body evidence could not be preserved outside the repository, so the required FAIL evidence is incomplete."
+        fi
+        probe_fail "a customer opening the Doctor gets HTTP ${code} and ${bytes} bytes. The data endpoint behind it answers 200 from ${issued}, so this is the PAGE failing, not the box. Complete body: ${_PAGE_EVIDENCE} (sha256 ${_PAGE_SHA})."
     fi
 
     # 200 is not enough. The 500 had a body too. Require the thing the page
     # exists to show: the per-source table Andy has asked for across three
     # builds.
-    if ! printf '%s' "${body}" | /usr/bin/grep -qi '<table'; then
-        probe_examined 1 "GET /doctor body from ${issued}, ${bytes} bytes"
-        probe_fail "the Doctor answers 200 but renders no table in ${bytes} bytes. The page loads and shows the customer nothing."
+    if ! /usr/bin/grep -qi '<table' "${_PAGE_BODY_FILE}"; then
+        probe_examined 2 "GET /doctor body from ${issued}, ${bytes} bytes, plus the control request"
+        if ! _preserve_page_evidence; then
+            probe_cannot_run "GET /doctor answered 200 without a table, but the response body evidence could not be preserved outside the repository, so the required FAIL evidence is incomplete."
+        fi
+        probe_fail "the Doctor answers 200 but renders no table in ${bytes} bytes. The page loads and shows the customer nothing. Complete body: ${_PAGE_EVIDENCE} (sha256 ${_PAGE_SHA})."
     fi
 
-    probe_examined 1 "GET /doctor from ${issued}, fetched as a browser would, plus a control on a different surface"
+    probe_examined 2 "GET /doctor status and body in one request from ${issued}, plus a control on a different surface"
     probe_pass "a customer opening the Doctor gets HTTP 200, ${bytes} bytes, containing a rendered table, measured from ${issued}."
 }
 
@@ -222,7 +322,8 @@ self_test() {
     # self-test that cannot clean up hangs the walk it is meant to protect.
     _arm() { # $1=label $2=port $3=sources-status or "none" $4=page-status
              # $5=page-body $6=expected-exit $7=required text $8=forbidden text
-        local pid="" rc out i
+             # $9=text required in the preserved FAIL body
+        local pid="" rc out i evidence_root evidence_body=""
         arms=$((arms+1))
 
         if [ "$3" = "none" ]; then
@@ -239,18 +340,24 @@ self_test() {
         else
             python3 -c '
 import sys, http.server
-port, s_status, p_status, body = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+port, s_status, p_status, page_body = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
+        truncated = False
         if self.path.startswith("/api/v1/sources"):
             payload, code = b"{\"sources\":[]}", s_status
         elif self.path.startswith("/doctor"):
+            body = page_body
+            truncated = body.startswith("TRUNCATED:")
+            if truncated:
+                body = body[len("TRUNCATED:"):]
             payload, code = body.encode(), p_status
         else:
             payload, code = b"", 404
+        declared_length = len(payload) + 128 if truncated else len(payload)
         self.send_response(code)
-        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Content-Length", str(declared_length))
         self.end_headers()
         self.wfile.write(payload)
 http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
@@ -289,11 +396,21 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             fi
         fi
 
-        out="$(OSTLER_BOX_HOST= OSTLER_PROBE_DOCTOR_HOST=127.0.0.1 DOCTOR_PORT="$2" bash "$0" 2>&1)"; rc=$?
+        evidence_root="$(mktemp -d "${TMPDIR:-/tmp}/doctor-page-arm.XXXXXX")"
+        if [ -z "${evidence_root}" ] || [ ! -d "${evidence_root}" ]; then
+            printf '  ARM HARNESS FAILED: could not create synthetic evidence directory for %s\n' "$1"
+            fails=$((fails+1))
+            return
+        fi
+        out="$(OSTLER_BOX_HOST= OSTLER_PROBE_DOCTOR_HOST=127.0.0.1 DOCTOR_PORT="$2" OSTLER_BOX_WALK_EVIDENCE_DIR="${evidence_root}" bash "$0" 2>&1)"; rc=$?
         if [ -n "$pid" ]; then
             kill "$pid" 2>/dev/null
             wait "$pid" 2>/dev/null
         fi
+        if [ -f "${evidence_root}/screens/doctor-page/doctor.html" ]; then
+            evidence_body="$(/bin/cat "${evidence_root}/screens/doctor-page/doctor.html")"
+        fi
+        rm -rf "${evidence_root}"
 
         if [ "$rc" -ne "$6" ]; then
             printf '  ARM FAILED: %s expected exit %s, got %s\n%s\n' "$1" "$6" "$rc" "$out"
@@ -314,13 +431,22 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
                 *) : ;;
             esac
         fi
+        if [ -n "${9:-}" ]; then
+            case "$evidence_body" in
+                *"$9"*) : ;;
+                *) printf '  ARM FAILED: %s did not preserve the complete response body as FAIL evidence. Required body text absent: %s\n%s\n' "$1" "$9" "$out"
+                   fails=$((fails+1)); return ;;
+            esac
+        fi
         printf '  ok: %s -> exit %s\n' "$1" "$rc"
     }
 
     # 1. THE REAL DEFECT: 500 with a body, control healthy. Must FAIL.
-    _arm "500 Internal Server Error (the v1.0.98 shape)" 18901 200 500 'Internal Server Error' "$PROBE_EX_FAIL"
+    _arm "500 Internal Server Error (the v1.0.98 shape)" 18901 200 500 'Internal Server Error' "$PROBE_EX_FAIL" \
+         'Complete body:' '' 'Internal Server Error'
     # 2. 200 but no table. Must FAIL: loading is not the same as showing.
-    _arm "200 with no table" 18902 200 200 '<html><body><p>nothing here</p></body></html>' "$PROBE_EX_FAIL"
+    _arm "200 with no table" 18902 200 200 '<html><body><p>nothing here</p></body></html>' "$PROBE_EX_FAIL" \
+         'Complete body:' '' 'nothing here'
     # 3. 200 with a table. Must PASS.
     _arm "200 with a rendered table" 18903 200 200 '<html><body><table><tr><td>a source</td></tr></table></body></html>' 0
     # 4. THE SECOND DEFECT (v1.0.100, v1.0.101): nothing listening. Must
@@ -332,6 +458,10 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
     #    not 200. Must CANNOT-RUN, and must NOT be described as no response.
     _arm "the control surface answers 503 (a reply, not a refusal)" 18905 503 200 '<html><body><table></table></body></html>' "$PROBE_EX_CANNOT_RUN" \
          'a server ANSWERED' 'NO HTTP RESPONSE'
+    # 6. A body cut before its declared Content-Length is incomplete transport
+    #    evidence, even though the server answered 200. Must never FAIL the page.
+    _arm "200 with a truncated body" 18906 200 200 'TRUNCATED:<html><body><p>partial synthetic page</p></body></html>' "$PROBE_EX_CANNOT_RUN" \
+         'did not complete' 'VERDICT: FAIL'
 
     if [ "$fails" -gt 0 ]; then
         probe_examined "$fails" "self-test arm(s) that did NOT behave as required, out of ${arms} run"
@@ -339,8 +469,8 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
     fi
     # Counted as the arms ran, never typed: a literal here stays green when an
     # arm is deleted.
-    probe_examined "$arms" "self-test arms (500-with-body FAILs, 200-without-a-table FAILs, 200-with-a-table PASSes, nothing-listening CANNOT-RUNs without naming a cause, 503-control CANNOT-RUNs as a reply)"
-    probe_fail "negative control behaved correctly on all ${arms} arms: the probe can distinguish a dead page from a bare page from a working one, and an unreachable server from one that answered."
+    probe_examined "$arms" "self-test arms (500-with-body and 200-without-a-table FAIL with preserved bodies, 200-with-a-table PASSes, nothing-listening and 503-control CANNOT-RUN, truncated-body CANNOT-RUN)"
+    probe_fail "negative control behaved correctly on all ${arms} arms: the probe can distinguish a dead page from a bare page from a working one, and an unreachable or truncated response from a complete one."
 }
 
 probe_main "$@"

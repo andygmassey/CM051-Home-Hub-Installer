@@ -425,7 +425,7 @@ _install_derive_preferences_agent() {
 	# Upgraded from a wrapper that kept no state: adopt the runner's own record.
 	if [[ ! -f "$TICK_STATE" && -f "$STATUS_FILE" && "$(_jf writer)" != "tick" ]]; then
 	    LAST_RUN_AT="$(_iso "$(_jf last_run_at)")"
-	    case "$(_jf outcome)" in written|empty) LAST_OK_AT="$LAST_RUN_AT" ;; esac
+	    case "$(_jf outcome)" in written) LAST_OK_AT="$LAST_RUN_AT" ;; esac
 	    LAST_NODES="$(_jf graph_node_count)"
 	    case "$LAST_NODES" in ''|*[!0-9]*) LAST_NODES="" ;; esac
 	fi
@@ -549,7 +549,7 @@ _install_derive_preferences_agent() {
 	        case "$(_jf outcome)" in
 	            written|empty)
 	                LAST_OK="$NOW"
-	                LAST_OK_AT="$LAST_RUN_AT"
+	                [[ "$(_jf outcome)" == written ]] && LAST_OK_AT="$LAST_RUN_AT"
 	                LAST_NODES="$(_jf graph_node_count)"
 	                case "$LAST_NODES" in ''|*[!0-9]*) LAST_NODES="" ;; esac
 	                ;;
@@ -4243,7 +4243,7 @@ _ostler_promote_prelaunch_tree() {
     # VALUE and never re-reads it:
     #     :9678   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
     #     :9723   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
-    # Its two top-level arming calls are :9732 and :17778, both of which run
+    # Its two top-level arming calls are :9732 and :17781, both of which run
     # while _ostler_set_paths still has OSTLER_DIR bound to the
     # /tmp/ostler-prelaunch-<pid> staging tree. :4225 above has just deleted
     # that tree and :4229 has just rebound OSTLER_DIR to the final one, so
@@ -4261,13 +4261,13 @@ _ostler_promote_prelaunch_tree() {
     # it four times over, all catalogued at :696: #177 baked a staging path
     # into the ollama-logrotate and ollama agent plists, #578 did it in nine
     # more plists, and the store-credential wiring default did it too. The
-    # WhatsApp Web session path did it again at :18573, where the note reads
+    # WhatsApp Web session path did it again at :18576, where the note reads
     # "The config FILE is promoted onto ~/.ostler/ later; the VALUE inside it
     # is not." This is the fifth. Counting it correctly matters, because the
     # recurrence is the finding.
     #
     # AND THE FIX BELOW IS AN INSTANCE FIX, WHICH THE FILE HAS ALREADY WARNED
-    # IS NOT ENOUGH. :18590 says of the previous one that its gate "is keyed to
+    # IS NOT ENOUGH. :18593 says of the previous one that its gate "is keyed to
     # the PLISTS by name", and that a gate keyed to a name does not cover a
     # class. The same is true of the gate added with this change: it is keyed
     # to THIS array. A gate that enumerates every staging-time capture and
@@ -4280,9 +4280,9 @@ _ostler_promote_prelaunch_tree() {
     # source order is execution order, so on that path the function does not
     # exist yet, and an unguarded call would print "command not found" and,
     # behind `|| true`, do nothing while looking applied. That path is harmless
-    # anyway: both armings (:9732, :17778) then run with OSTLER_DIR ALREADY
+    # anyway: both armings (:9732, :17781) then run with OSTLER_DIR ALREADY
     # rebound. The defect bites only when promote runs AFTER them, which is the
-    # :20787 / :20965 / :21122 / :21567 path. There the
+    # :20790 / :20968 / :21125 / :21570 path. There the
     # writer is defined, OSTLER_DIR is already final, and this call is the one
     # that actually closes the defect described above.
     if declare -f _ostler_write_store_curl_config >/dev/null 2>&1; then
@@ -13720,9 +13720,12 @@ echo ""
 # consent_spoken_capture. It renders through the generic help-text path today;
 # a dedicated SwiftUI body is a follow-up, not a blocker, because the HELP
 # string is written to read correctly as one run.
+# CB136-WALK-UPGRADE-PATH: a re-install reads the PRIOR answer from the FINAL tree
+# (OSTLER_FINAL_DIR/config/.env), because OSTLER_DIR is the staging tree when this
+# question runs. Unreadable prior file: n. No prior file (cold install): y, as before.
 OSTLER_ENRICH_AGENT_ENABLED=1
 legal_prevails_note
-ENRICH_CHOICE="$(gui_read "$MSG_PROMPT_CONSENT_ENRICHMENT_TITLE" yesno "y" "$MSG_PROMPT_CONSENT_ENRICHMENT_HELP" "" "consent_enrichment")"
+_ENRICH_DEFAULT=y; _PRIOR_ENRICH_DECISION=""; if [[ "${_OSTLER_FINAL_PREEXISTED:-}" == true && -e "${OSTLER_FINAL_DIR:-}/config/.env" ]]; then _PRIOR_ENRICH_DECISION="$(sed -n 's/^OSTLER_CONSENT_ENRICHMENT_DECISION=//p' "${OSTLER_FINAL_DIR:-}/config/.env")" || _PRIOR_ENRICH_DECISION="__UNREADABLE__"; _PRIOR_ENRICH_DECISION="${_PRIOR_ENRICH_DECISION##*$'\n'}"; _PRIOR_ENRICH_DECISION="${_PRIOR_ENRICH_DECISION%\"}"; _PRIOR_ENRICH_DECISION="${_PRIOR_ENRICH_DECISION#\"}"; fi; case "$_PRIOR_ENRICH_DECISION" in declined|__UNREADABLE__) _ENRICH_DEFAULT=n ;; esac; ENRICH_CHOICE="$(gui_read "$MSG_PROMPT_CONSENT_ENRICHMENT_TITLE" yesno "$_ENRICH_DEFAULT" "$MSG_PROMPT_CONSENT_ENRICHMENT_HELP" "" "consent_enrichment")"
 case "${ENRICH_CHOICE:-}" in
     y|Y) OSTLER_ENRICH_AGENT_ENABLED=1 ;;
     *)   OSTLER_ENRICH_AGENT_ENABLED=0 ;;
@@ -23393,10 +23396,22 @@ _install_enrichment_agent() {
     # value the shipped enricher uses today if the source is not readable,
     # because a tick that cannot form its query is worse than one that
     # guesses the status quo.
-    local enrich_ns
-    enrich_ns="$(grep -ohE 'https?://[a-z0-9./-]+/ontology#' \
-                     "${cm019_dir}/services/enrich/src/enricher.py" 2>/dev/null \
-                 | sort -u | head -1)"
+    #
+    # THREE OUTCOMES, KEPT APART. grep exits 0 (found), 1 (the file is readable
+    # and holds no namespace: a real answer, empty on purpose) and 2 (could not
+    # read). Folding 2 into 1 is "could not look" printed as "found nothing".
+    # An absent engine is its own state and is logged once, here, at install.
+    local enrich_ns="" _enricher="${cm019_dir}/services/enrich/src/enricher.py" _grep_rc=0
+    if [[ -r "$_enricher" ]]; then
+        enrich_ns="$(grep -ohE 'https?://[a-z0-9./-]+/ontology#' "$_enricher" 2>/dev/null \
+                     | sort -u | head -1)" || _grep_rc=$?
+        case "$_grep_rc" in
+            0|1) ;;   # 1: readable, no namespace in it. Empty on purpose.
+            *)   warn "could not read the enrichment namespace from the installed engine (grep exit ${_grep_rc}); the agent will report its readback as unreadable" ;;
+        esac
+    else
+        info "enrichment engine not present at install; namespace left default"
+    fi
     #
     # NO FALLBACK LITERAL. An earlier draft composed the current IRI from
     # parts so the ratchet would not see it. That is laundering: the string
@@ -23513,8 +23528,13 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
 
-if [[ ! -x "$CM019_PY" ]]; then
-    log "no preferences service at ${CM019_DIR}; nothing to enrich"
+# ENGINE NOT INSTALLED is a named state, not "nothing to enrich". A customer
+# with no engine has not had their preferences enriched, and "nothing to
+# enrich" would say they had. Exit 0 so launchd does not record a failure every
+# interval, and say why in the log. (CB137-ENRICH-CLI-FALSE-ABSENCE is the
+# separate defect where an UNREACHABLE store reads as empty.)
+if [[ ! -x "$CM019_PY" || ! -r "${CM019_DIR}/services/enrich/src/cli.py" ]]; then
+    log "engine not installed: no enrichment service at ${CM019_DIR}; nothing run"
     exit 0
 fi
 
@@ -25675,12 +25695,12 @@ done
 # The interest-profile compile (editor-frontpage tick) writes ~/.ostler/
 # preferences/interest_profile.json, which the digest and the pwg_preferences
 # tool read. It ran only hourly, so kick it here, plus the derive agent ("What
-# you like"). Bounded and skip-if-absent; the marker makes the derive kick count
+# you like"). Bounded and skip-if-absent; the marks make the derive kick count
 # once on a busy box (v1.0.120). Then the digest (context-refresh), and only
 # AFTER the compile finishes: nothing else orders them, and a digest run before
 # the profile exists shows no preferences until 13:00. Wait for the profile to
 # change (bounded; a failed compile still gets its digest at the bound).
-mkdir -p "${OSTLER_DIR}/state" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.after-import" 2>/dev/null || true
+mkdir -p "${OSTLER_DIR}/state" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.after-import" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.kick" 2>/dev/null || true
 _ks_bounded "gui/$(id -u)/com.ostler.derive-preferences"
 _efp_lbl="gui/$(id -u)/com.creativemachines.ostler.editor-frontpage"; _efp_prof="${OSTLER_INTEREST_PROFILE:-${OSTLER_DIR}/preferences/interest_profile.json}"; _efp_sum="$(cksum < "$_efp_prof" 2>/dev/null || true)"
 if launchctl print "$_efp_lbl" >/dev/null 2>&1; then
@@ -26064,11 +26084,7 @@ except Exception:
         # The one-shot enrichment pass earlier in this step is unaffected and
         # still runs, and the #410 provenance gate covers what it may send.
         # The customer-facing question that turns this on lives in #397.
-        if [[ "${OSTLER_ENRICH_AGENT_ENABLED:-0}" == "1" ]]; then
-            _install_enrichment_agent
-        else
-            info "Recurring enrichment agent not installed: public-data enrichment is off until you choose it."
-        fi
+        # The agent's install call is NOT in this block. See below the import gate.
 
         # ── Category coverage guard (CX: silent-blank Food / Music) ─────
         # Preferences landed, but the headline wiki pages (Food, Music,
@@ -26139,6 +26155,26 @@ elif [[ -n "${EXPORTS_DIR:-}" ]]; then
     info "$(printf "$MSG_INFO_YOUR_EXPORTS_ARE_SAFE_IMPORT_THEM" "${EXPORTS_DIR}")"
 fi
 unset _PREFS_DROPZONE _IMPORT_DIRS
+
+# ── Recurring enrichment agent: installed on the consent answer alone ────
+#
+# THIS USED TO SIT INSIDE TWO GATES, and both were wrong for a customer with no
+# exports at install. The agent call was inside `if [[ _PREFS_POINTS -gt 0 ]]`,
+# which sits inside `if [[ ${#_IMPORT_DIRS[@]} -gt 0 ]]`, so with no export
+# folder the whole block was skipped and the agent never installed. Most new
+# customers have no exports on day one, so default-on enrichment was off for
+# them, while the consent screen had just said yes.
+#
+# The consent answer is the only input that decides this: yes installs the
+# agent, no does not. Preference points and export folders do not. With zero
+# people the tick runs, finds nothing, and logs NOTHING TO ENRICH. It does not
+# fail. (tests/test_enrich_agent_installs_without_exports.sh and
+# tests/test_enrich_tick_empty_store_exits_clean.sh.)
+if [[ "${OSTLER_ENRICH_AGENT_ENABLED:-0}" == "1" ]]; then
+    _install_enrichment_agent
+else
+    info "Recurring enrichment agent not installed: public-data enrichment is off until you choose it."
+fi
 
 # Create a ostler-fda command for re-running FDA extraction
 # (e.g. after granting Full Disk Access post-install)

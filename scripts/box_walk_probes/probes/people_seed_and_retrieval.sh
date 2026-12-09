@@ -300,13 +300,14 @@ box_exec() {
 # --noproxy '*' is mandatory: the operator shell routinely carries HTTP_PROXY,
 # and a proxy will intercept even a 127.0.0.1 request and answer with its own
 # error, which reads exactly like the service being down.
-# args: <method> <url> <auth|store|noauth> <outfile> [bodyfile] [timeout]
+# args: <method> <url> <auth|auth_owner_own_brief|store|noauth> <outfile> [bodyfile] [timeout]
 #
-#   auth    Assistant API bearer, inlined (see the quoting note below).
-#   store   Qdrant/Oxigraph credential, presented by pointing curl at the
-#           install's own -K config. The secret is never read by this probe.
-#   noauth  Genuinely credential-free. Correct for Ollama, which has no key,
-#           and for any deliberate keyless negative control.
+#   auth                Assistant API bearer, inlined (see the quoting note below).
+#   auth_owner_own_brief  The same bearer plus the explicit owner-brief destination.
+#   store               Qdrant/Oxigraph credential, presented by pointing curl at the
+#                       install's own -K config. The secret is never read by this probe.
+#   noauth              Genuinely credential-free. Correct for Ollama, which has no key,
+#                       and for any deliberate keyless negative control.
 box_http() {
     local method="$1" url="$2" want_auth="$3" outfile="$4"
     local bodyfile="${5:-}" tmo="${6:-$HTTP_TIMEOUT}"
@@ -317,8 +318,11 @@ box_http() {
     # which under `set -u` kills the shell mid-probe with no verdict line.
     # Phase 0 rejects a token containing a single quote, so this cannot break
     # the quoting.
-    if [ "$want_auth" = "auth" ]; then
+    if [ "$want_auth" = "auth" ] || [ "$want_auth" = "auth_owner_own_brief" ]; then
         hdr="-H 'Authorization: Bearer ${TOKEN}'"
+    fi
+    if [ "$want_auth" = "auth_owner_own_brief" ]; then
+        hdr="${hdr} -H 'X-Ostler-Destination: owner_own_brief'"
     fi
     # A `store` request with no resolved config goes out BARE and will 401.
     # That is deliberate and not a silent downgrade: phase0 has already set
@@ -1184,7 +1188,7 @@ PY
     if [ "$LEG_B_OK" = "1" ]; then
         q="$(urlencode "$B_NAME")"
         out="${TMP}/search.out"
-        box_http GET "${API_BASE}/api/v1/people/search?q=${q}" auth "$out"
+        box_http GET "${API_BASE}/api/v1/people/search?q=${q}" auth_owner_own_brief "$out"
         code="$(http_code_of "$out")"
         QUERIES=$((QUERIES + 1)); ASSERTIONS=$((ASSERTIONS + 1))
         guard_transport "$code" "${API_BASE}/api/v1/people/search" "LEG B retrieval"
@@ -1233,7 +1237,7 @@ phase5_cleanup() {
         del="$(qdrant_delete final)"
         q="$(urlencode "$B_NAME")"
         out="${TMP}/search_after.out"
-        box_http GET "${API_BASE}/api/v1/people/search?q=${q}" auth "$out"
+        box_http GET "${API_BASE}/api/v1/people/search?q=${q}" auth_owner_own_brief "$out"
         QUERIES=$((QUERIES + 1)); ASSERTIONS=$((ASSERTIONS + 1))
         gone="$(judge_forgotten_search "${out}.body" "$B_NAME")"
         if [ "$gone" = "yes" ]; then
