@@ -1,0 +1,15 @@
+{
+  "source_repository": "andygmassey/OS003-Ostler-Release",
+  "source_commit": "1b25d189b93c3c0e7acf798d3b41abaa6cb9ed5b",
+  "source_path": "gates/seed",
+  "files": {
+    "README.md": "b22984620415dbeaa6da2c18dd7980b107bffcca852fe2117192b6bd493d4fdc",
+    "load_preference_seed.py": "66c1454bcffa03ddd58428394016f5a43559a98e591858c6c68a7a9da10649a0",
+    "load_seed.py": "1959d2d70c15a3f783c867851183f44ee1bae175357dd5661d6c62cad520c5ec",
+    "preferences/README.md": "cc920de173ced1eae8d9b7362b8ff34d918a47c01cda4435f500a34c8fc4fea8",
+    "preferences/exports/StreamingHistory0.json": "ee75b1b0d155fa06834e8fa8bbea73e27155a72fccb5f4ed28314ca1effec1aa",
+    "preferences/exports/personalization.js": "e0428acbeaf464e5e04b014a15892b99e94a0338fede4da182ca06424982333f",
+    "preferences/preference_fixture.json": "97d2f0953ad88e343480c69ed19f97771987371fb1c7c43bfb36835e4be296ac",
+    "seed_fixture.json": "8491bdbf6be393b5ba4131733089e878b1117e17ab6e10bfd7f6ef5eddee613e"
+  }
+}

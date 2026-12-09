@@ -111,6 +111,9 @@ on:
       - 'tests/test_the_converge_wait_resolves_the_credential_path.sh'
       - 'scripts/box_walk_probes/lib/converge_wait.sh'
       - 'scripts/box_walk_probes/lib/grounding_seed.sh'
+      - 'scripts/box_walk_probes/seed_oracle_setup.py'
+      - 'scripts/box_walk_probes/fixtures/seed_oracle/**'
+      - 'tests/test_seed_oracle_setup.sh'
       # The preference seed: the same discipline on the other write route.
       # The lib, its test and the fixture-facing docs all go in the watch
       # set together, or a PR could narrow the lib without running the test
@@ -885,6 +888,10 @@ jobs:
         # requires seeded and skipped to produce DIFFERENT sentences, so a
         # reader that echoed the value instead of grading it would fail.
         run: /bin/bash scripts/tests/test_the_walk_record_says_whether_the_box_was_seeded.sh
+
+      - name: The walk stages a hash-verified seed oracle before SSH
+        if: always()
+        run: /bin/bash tests/test_seed_oracle_setup.sh
 
       # THE OTHER HALF OF THAT PROBE. The step above proves the probe can tell
       # a carried fact from a missing one. It cannot see whether the walk ever
