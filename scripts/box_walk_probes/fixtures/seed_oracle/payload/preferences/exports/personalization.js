@@ -4,7 +4,7 @@ window.YTD.personalization.part0 = [
       "interests": {
         "interests": [
           {
-            "name": "Loopback Cartography",
+            "name": "LoopbackCartography",
             "isDisabled": false
           }
         ]

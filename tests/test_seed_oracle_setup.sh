@@ -57,14 +57,35 @@ ssh_line="$(grep -n '^SSH=' "$TTY" | head -1 | cut -d: -f1)"
 if [ -n "$stage_line" ] && [ -n "$ssh_line" ] && [ "$stage_line" -lt "$ssh_line" ]; then ok "oracle setup precedes every ssh and destructive walk step"; else bad "oracle setup is not before SSH (stage=$stage_line ssh=$ssh_line)"; fi
 if grep -q 'seed_oracle_setup.py' "$RUNNER"; then ok "probe runner re-verifies the oracle"; else bad "probe runner does not re-verify the oracle"; fi
 
-python3 - "$BUNDLE/manifest.json" <<'PY'
+source_commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_commit"])' "$BUNDLE/manifest.json")"
+check_rc 0 "scripted regeneration reproduces fixtures, expectations and pins" \
+  python3 "$REPO/scripts/box_walk_probes/regenerate_seed_oracle.py" \
+  --source "$BUNDLE/payload" --source-commit "$source_commit" --output "$BUNDLE" --check
+
+python3 - "$BUNDLE" <<'PY'
 import json,sys
 from pathlib import Path
-p=Path(sys.argv[1]); d=json.loads(p.read_text())
-assert len(d['files']) == 8
+root=Path(sys.argv[1]); d=json.loads((root/'manifest.json').read_text())
+assert d['byte_identical_to_source'] is False
+assert d['provenance'] == 'schema and generator derived from OS003; bytes synthetic and scanner-clean; pinned by SHA-256 in CM051'
+assert len(d['files']) == 6
 assert all(len(v) == 64 for v in d['files'].values())
+payload=root/'payload'
+stream=json.loads((payload/'preferences/exports/StreamingHistory0.json').read_text())
+pref=json.loads((payload/'preferences/preference_fixture.json').read_text())
+rows={r['parser']:r for r in pref['expect_rows']}
+assert rows['SpotifyParser']['subject'] == stream[0]['artistName']+' - '+stream[0]['trackName']
+personal=(payload/'preferences/exports/personalization.js').read_text()
+prefix='window.YTD.personalization.part0 = '
+interest=json.loads(personal[len(prefix):])[0]['p13nData']['interests']['interests'][0]['name']
+assert rows['TwitterParser']['subject'] == interest
+assert pref['plays'] == len(stream)
+assert pref['graph_readback']['post_count'] == len(pref['expect_rows'])
+person=json.loads((payload/'seed_fixture.json').read_text())
+assert person['gate']['known_person'] == person['person']['display_name']
+assert any(person['gate']['expect_fact'] in f.get('sentence','') for f in person['person']['facts'])
 PY
-if [ $? -eq 0 ]; then ok "manifest JSON round-trips with eight pinned files"; else bad "manifest JSON is invalid"; fi
+if [ $? -eq 0 ]; then ok "manifest provenance and all generated probe expectations agree with the new bytes"; else bad "manifest or generated probe expectations are invalid"; fi
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

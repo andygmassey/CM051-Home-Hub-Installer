@@ -79,7 +79,7 @@ DEFAULT_FIXTURE = os.path.join(HERE, "seed_fixture.json")
 EXIT_OK, EXIT_ABSENT, EXIT_CANNOT_RUN = 0, 1, 2
 
 # NO PROXY, EVER. urllib honours http_proxy/HTTPS_PROXY from the environment and
-# a local proxy (Privoxy on Andy's Mac, measured 2026-09-08: every loopback
+# a local proxy (measured: every loopback
 # request came back "503 Forwarding failure (Privoxy@localhost)") will answer
 # for 127.0.0.1 and be read as the product. The people-API is loopback-only by
 # design, so there is never a legitimate proxy hop. Build an opener with an

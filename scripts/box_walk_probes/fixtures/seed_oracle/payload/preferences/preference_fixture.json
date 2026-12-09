@@ -1,26 +1,22 @@
 {
   "schema": "ostler-preference-seed/v1",
   "measured_on": "2026-09-09, against CM051 vendor/cm019_preferences and vendor/cm059_editor",
-
   "why": [
     "The person seed (../seed_fixture.json) proves the PEOPLE write route.",
     "Nothing proved the PREFERENCE write route, so a cold box could show an",
     "empty preference wiki and an empty interest profile and nobody could say",
     "whether that was an absent ingest or an absent fixture."
   ],
-
   "exports_dir": "exports",
   "endtime_token": "__ENDTIME_%d__",
   "plays": 8,
-
   "synthetic": {
     "statement": "Every string below is invented for this fixture. No real artist, release, recording or topic carries these names, and none of them names or describes a person, an organisation, a place, a handle or a message.",
-    "how_to_check": "The three strings are the only content in exports/. Read the two files; they are 1155 and 233 bytes."
+    "how_to_check": "The three strings are the only content in exports/. Read the two regenerated files."
   },
-
   "expect_rows": [
     {
-      "subject": "Ostler Seed Ensemble - Loopback Nocturne",
+      "subject": "OstlerSeed - LoopbackNocturne",
       "category": "music",
       "source": "spotify",
       "parser": "SpotifyParser",
@@ -29,7 +25,7 @@
       "measured_confidence": 0.2991
     },
     {
-      "subject": "Loopback Cartography",
+      "subject": "LoopbackCartography",
       "category": "interest",
       "source": "twitter",
       "parser": "TwitterParser",
@@ -38,13 +34,11 @@
       "measured_confidence": 0.1732
     }
   ],
-
   "graph_readback": {
     "pre_count": 0,
     "post_count": 2,
     "note": "8 plays and 1 inferred interest parse to 9 rows and AGGREGATE to 2. A post-count of 9 means the two-phase aggregation path did not run; a post-count of 0 or 1 means a write was lost. The ingest exit code is not the verdict: services/ingest/src/loaders/oxigraph_loader.py returns False on a failed INSERT and the caller does not raise, so a failed write and a clean run print the same rc."
   },
-
   "compiler": {
     "min_confidence": 0.28,
     "expect_interests_at_least": 1,
@@ -52,6 +46,5 @@
     "arithmetic": "confidence = category_trust x source_trust x evidence_factor x recency_confidence. music 0.95 x spotify 0.45 (DEFAULT_SOURCE_TRUST) x 0.70 (1 observation, 1 source) x ~1.0 = 0.2991. interest 0.55 x twitter 0.45 x 0.70 x ~1.0 = 0.1732.",
     "margin_is_thin_on_purpose": "The clearing row sits +0.0191 over the floor and NO fixture size can widen that: confidence does not read the stored strength, so more plays raise the strength (0.1666 at 1 play, 0.2897 at 8) and leave the confidence untouched. If a trust constant upstream moves, this gate goes red. That is the gate working, not the fixture rotting: read the printed confidence and the floor before calling it a walk failure."
   },
-
   "does_not_clear": "A passing probe here does NOT clear CM051 #1872. This fixture proves the preference write route carries a row from an export file into the graph and that the confidence screen keeps its floor. It says nothing about whether a real install ever RUNS an ingest over the exports a customer actually has."
 }

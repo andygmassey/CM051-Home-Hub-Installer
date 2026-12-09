@@ -31,8 +31,11 @@ def load_manifest(path: Path) -> dict:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:
         raise SetupError(f"manifest unreadable: {type(exc).__name__}") from exc
-    if not isinstance(doc, dict) or set(doc) != {"source_repository", "source_commit", "source_path", "files"}:
-        raise SetupError("manifest shape is not the declared source plus files map")
+    required = {"provenance", "byte_identical_to_source", "source_repository", "source_commit", "source_path", "files"}
+    if not isinstance(doc, dict) or set(doc) != required:
+        raise SetupError("manifest shape is not the generated provenance plus files map")
+    if doc["provenance"] != "schema and generator derived from OS003; bytes synthetic and scanner-clean; pinned by SHA-256 in CM051" or doc["byte_identical_to_source"] is not False:
+        raise SetupError("manifest does not state the regenerated, non-byte-identical provenance")
     if doc["source_repository"] != "andygmassey/OS003-Ostler-Release" or not COMMIT.fullmatch(doc["source_commit"]):
         raise SetupError("manifest source repository or commit is invalid")
     if doc["source_path"] != "gates/seed" or not isinstance(doc["files"], dict) or not doc["files"]:

@@ -5,22 +5,45 @@
   "person": {
     "display_name": "Jane Doe",
     "slug": "jane-doe",
-    "emails": ["jane.doe@example.com"],
+    "emails": [
+      "jane.doe@example.com"
+    ],
     "facts": [
-      { "predicate": "employer", "value": "example.com", "sentence": "Works as a submarine cable engineer at example.com." },
-      { "predicate": "role", "value": "submarine cable engineer" },
-      { "predicate": "city", "value": "Riverside" }
+      {
+        "predicate": "employer",
+        "value": "example.com",
+        "sentence": "Works as a submarine cable engineer at example.com."
+      },
+      {
+        "predicate": "role",
+        "value": "submarine cable engineer"
+      },
+      {
+        "predicate": "city",
+        "value": "Riverside"
+      }
     ],
     "relationships": [
-      { "type": "colleague", "name": "John Smith" }
+      {
+        "type": "colleague",
+        "name": "John Smith"
+      }
     ],
     "events": [
-      { "kind": "meeting", "title": "Cable landing review", "observed_at": "2026-03-11" }
+      {
+        "kind": "meeting",
+        "title": "Cable landing review",
+        "observed_at": "2026-03-11"
+      }
     ]
   },
   "gate": {
     "known_person": "Jane Doe",
     "expect_fact": "cable engineer at example.com",
-    "expect_alternatives": ["submarine cable engineer", "Riverside", "John Smith"]
+    "expect_alternatives": [
+      "submarine cable engineer",
+      "Riverside",
+      "John Smith"
+    ]
   }
 }

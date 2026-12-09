@@ -112,6 +112,7 @@ on:
       - 'scripts/box_walk_probes/lib/converge_wait.sh'
       - 'scripts/box_walk_probes/lib/grounding_seed.sh'
       - 'scripts/box_walk_probes/seed_oracle_setup.py'
+      - 'scripts/box_walk_probes/regenerate_seed_oracle.py'
       - 'scripts/box_walk_probes/fixtures/seed_oracle/**'
       - 'tests/test_seed_oracle_setup.sh'
       # The preference seed: the same discipline on the other write route.
