@@ -128,9 +128,11 @@ EOF
 # (a tab-separated multi-line string) unless REG_ABSENT=1.
 _build_suite() {
     local dir="$1"; shift
-    rm -rf "$dir"; mkdir -p "$dir/probes" "$dir/lib"
+    rm -rf "$dir"; mkdir -p "$dir/probes" "$dir/lib" "$dir/fixtures"
     cp "$RUNNER" "$dir/run_box_walk.sh"
     cp "$LIB"/*.sh "$dir/lib/"
+    cp "$REPO_ROOT/scripts/box_walk_probes/seed_oracle_setup.py" "$dir/seed_oracle_setup.py"
+    cp -R "$REPO_ROOT/scripts/box_walk_probes/fixtures/seed_oracle" "$dir/fixtures/seed_oracle"
     local spec
     for spec in "$@"; do _probe_file "$dir" "${spec%%:*}" "${spec##*:}"; done
     if [ "${REG_ABSENT:-0}" -ne 1 ]; then
@@ -143,7 +145,9 @@ _build_suite() {
 
 _run_suite() { # $1 = suite dir, $2 = log path; echoes the exit code
     local rc=0
-    ( cd "$1" && /bin/bash ./run_box_walk.sh ) > "$2" 2>&1 || rc=$?
+    ( cd "$1" && OSTLER_SEED_DIR="$REPO_ROOT/scripts/box_walk_probes/fixtures/seed_oracle/payload" \
+        OSTLER_SEED_ORACLE_SCRATCH="$1/scratch" \
+        /bin/bash ./run_box_walk.sh ) > "$2" 2>&1 || rc=$?
     echo "$rc"
 }
 

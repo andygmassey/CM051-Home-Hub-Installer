@@ -55,6 +55,7 @@ if grep -q 'seed_oracle_setup.py.*stage' "$TTY" && grep -q 'export OSTLER_SEED_D
 stage_line="$(grep -n 'seed_oracle_setup.py.*stage' "$TTY" | head -1 | cut -d: -f1)"
 ssh_line="$(grep -n '^SSH=' "$TTY" | head -1 | cut -d: -f1)"
 if [ -n "$stage_line" ] && [ -n "$ssh_line" ] && [ "$stage_line" -lt "$ssh_line" ]; then ok "oracle setup precedes every ssh and destructive walk step"; else bad "oracle setup is not before SSH (stage=$stage_line ssh=$ssh_line)"; fi
+if grep -qF 'if [[ "$REPORT_ONLY" -eq 0 ]]; then' "$TTY"; then ok "no-record live probes still stage the oracle before SSH"; else bad "no-record mode can bypass oracle setup"; fi
 if grep -q 'seed_oracle_setup.py' "$RUNNER"; then ok "probe runner re-verifies the oracle"; else bad "probe runner does not re-verify the oracle"; fi
 
 source_commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_commit"])' "$BUNDLE/manifest.json")"

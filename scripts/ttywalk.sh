@@ -193,7 +193,7 @@ if [[ "$WIPE_STORES" -eq 1 ]]; then
 fi
 
 # Verify and stage the synthetic oracle before the first ssh, reset or payload write.
-if [[ "$REPORT_ONLY" -eq 0 && "$NO_RECORD" -eq 0 ]]; then
+if [[ "$REPORT_ONLY" -eq 0 ]]; then
     _seed_scratch="${OSTLER_SEED_ORACLE_SCRATCH:-$HOME/Developer/orm/scratch/ostler-walk-setup}"
     if [[ -n "${OSTLER_SEED_DIR:-}" ]]; then
         python3 "$REPO_ROOT/scripts/box_walk_probes/seed_oracle_setup.py" verify \
