@@ -49,7 +49,7 @@ run_block "$TMP/real.sh" "$S1"
 [ "$(mode_of "$S1/owner_token")" = "0o600" ] || fail_test "owner_token mode is $(mode_of "$S1/owner_token"), want 0o600"
 [ "$(mode_of "$S1")" = "0o700" ] || fail_test "secrets dir mode is $(mode_of "$S1"), want 0o700"
 V1="$(cat "$S1/owner_token")"
-echo "$V1" | grep -Eq '^[0-9a-f]{64}$' || fail_test "owner_token is not 64 hex chars"
+grep -Eq '^[0-9a-f]{64}$' <<<"$V1" || fail_test "owner_token is not 64 hex chars"
 
 # 2. Re-install / upgrade: the existing value is KEPT, not regenerated.
 run_block "$TMP/real.sh" "$S1"
