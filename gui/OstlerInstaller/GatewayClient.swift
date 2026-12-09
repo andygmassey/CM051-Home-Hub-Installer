@@ -7,7 +7,7 @@
 //   GET  http://localhost:8000/admin/paircode      (current code)
 //   POST http://localhost:8000/admin/paircode/new  (mint + rotate)
 //
-// (No auth needed on localhost; gateway binds 127.0.0.1 only.)
+// GET needs no credential on localhost. POST mint requires X-Ostler-Owner.
 //
 // BW-FIND-27 (2026-06-23): the GET path returns no `qr_payload`
 // when no code has been minted yet -- the steady state right after
