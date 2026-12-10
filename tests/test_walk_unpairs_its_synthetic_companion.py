@@ -72,6 +72,18 @@ class _Hub:
                     return self._send(200, {"message": "Device revoked"})
                 self._send(404, {})
 
+            def do_POST(self):
+                if self.path == "/admin/paircode/new":
+                    auth = self.headers.get("Authorization")
+                    owner = self.headers.get("X-Ostler-Owner")
+                    hub.pairing_headers.append((auth, owner))
+                    if auth != "Bearer synthetic-admin" or owner != "synthetic-owner":
+                        return self._send(403, {"error": "owner required"})
+                    return self._send(200, {"qr_payload": {
+                        "pairing_token": "synthetic-pairing-token", "rp_id": "hub.example", "hub_addr": ""}})
+                self._send(404, {})
+
+        self.pairing_headers = []
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -120,6 +132,23 @@ class WalkUnpair(unittest.TestCase):
         r = self._unpair(since=0)
         self.assertEqual(self.hub.deleted, [])
         self.assertFalse(r["ok"])
+
+    def test_pairing_window_sends_the_admin_and_owner_credentials(self):
+        token, rp_id, _hub, detail = self.m.open_window(
+            self.hub.base, "synthetic-admin", "synthetic-owner")
+        self.assertEqual(token, "synthetic-pairing-token", detail)
+        self.assertEqual(rp_id, "hub.example")
+        self.assertEqual(self.hub.pairing_headers,
+                         [("Bearer synthetic-admin", "synthetic-owner")])
+
+    def test_missing_owner_file_stops_before_any_pairing_request(self):
+        admin = Path(self.tmp.name) / "admin-token"
+        admin.write_text("synthetic-admin\n")
+        result = self.m.pair(self.hub.base, "https://unused", str(admin),
+                             owner_token_path=str(Path(self.tmp.name) / "missing-owner"))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["stage"], "owner")
+        self.assertEqual(self.hub.pairing_headers, [])
 
     def test_the_walk_runner_baselines_before_pairing_and_unpairs_after(self):
         text = RUNNER.read_text()

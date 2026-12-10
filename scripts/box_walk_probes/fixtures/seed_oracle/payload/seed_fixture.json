@@ -1,0 +1,49 @@
+{
+  "schema": "ostler-seed/v2",
+  "_note": "SYNTHETIC, FICTIONAL fixture for the reproducible behavioural gate. NOT real data, NOT a real person. Every name token is on CM051's .pii-name-registry.tsv permit-list (cast: jane, doe, john, smith, riverside) and every value is a reserved one (example.com). Decided by Aesop 2026-09-08: one synthetic person across the loader, the grounded gate env, and CM051's grounded-probe fixtures, which already use this name and fact. The gate asks 'What do you know about <known_person>?' and asserts the reply CONTAINS expect_fact.",
+  "_how_it_is_loaded": "load_seed.py POSTs one /api/v1/memory/assert per fact (a fact's `sentence` is asserted verbatim when present, else rendered from predicate+value), then proves the person on /api/v1/people/context. gate.expect_fact MUST appear verbatim in one asserted sentence, and the loader refuses the fixture if it does not.",
+  "person": {
+    "display_name": "Jane Doe",
+    "slug": "jane-doe",
+    "emails": [
+      "jane.doe@example.com"
+    ],
+    "facts": [
+      {
+        "predicate": "employer",
+        "value": "example.com",
+        "sentence": "Works as a submarine cable engineer at example.com."
+      },
+      {
+        "predicate": "role",
+        "value": "submarine cable engineer"
+      },
+      {
+        "predicate": "city",
+        "value": "Riverside"
+      }
+    ],
+    "relationships": [
+      {
+        "type": "colleague",
+        "name": "John Smith"
+      }
+    ],
+    "events": [
+      {
+        "kind": "meeting",
+        "title": "Cable landing review",
+        "observed_at": "2026-03-11"
+      }
+    ]
+  },
+  "gate": {
+    "known_person": "Jane Doe",
+    "expect_fact": "cable engineer at example.com",
+    "expect_alternatives": [
+      "submarine cable engineer",
+      "Riverside",
+      "John Smith"
+    ]
+  }
+}
