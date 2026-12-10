@@ -864,8 +864,8 @@ def _read_people_index():
 
 
 def collect_people_vectors(facts, meta, hdr):
-    """Compare Qdrant with the shipped writer's eligible total less its measured
-    backlog. Named graph people deliberately excluded by the writer are not a
+    """Use the shipped writer's eligible total less its measured backlog as the
+    expected Qdrant count. Named graph people deliberately excluded by the writer are not a
     vector backlog. Any moving or unreadable pair is withheld at the bound."""
     import time
     deadline = time.time() + PEOPLE_LAG_WAIT_S
