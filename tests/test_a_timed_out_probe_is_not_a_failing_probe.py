@@ -631,5 +631,59 @@ else:
     bad("the settling-specific cap leaked to an unrelated probe")
 
 print()
+print("--- people-count timeout reader keeps curl config argv intact under zsh ---")
+_fake_home = work / "fake-home"
+_fake_conf = _fake_home / ".ostler" / "secrets" / "store-curl.conf"
+_fake_conf.parent.mkdir(parents=True)
+_fake_conf.write_text("# synthetic empty config\n")
+_fake_bin = work / "fake-bin"
+_fake_bin.mkdir()
+_fake_curl = _fake_bin / "curl"
+_fake_curl.write_text(
+    "#!/bin/sh\n"
+    "printf '%s\\n' \"$@\" > \"$CURL_ARGS\"\n"
+    "printf '%s\\n' '{\"results\":{\"bindings\":[{\"n\":{\"value\":\"11866\"}}]}}'\n"
+)
+_fake_curl.chmod(0o755)
+_captured_remote = []
+def _capture_remote(args, capture_output=True, check=False, timeout=None):
+    _captured_remote.append(args)
+    return subprocess.CompletedProcess(
+        args, 0,
+        stdout=b'{"results":{"bindings":[{"n":{"value":"11866"}}]}}', stderr=b"")
+vcm.subprocess.run = _capture_remote
+os.environ["OSTLER_BOX_HOST"] = "synthetic.invalid"
+os.environ["OSTLER_PROBE_STORE_CURL_CONF"] = "$HOME/.ostler/secrets/store-curl.conf"
+try:
+    _people_n = vcm._people_count_for_timeout(REPO)
+finally:
+    vcm.subprocess.run = _orig_subprocess_run
+    os.environ.pop("OSTLER_BOX_HOST", None)
+    os.environ.pop("OSTLER_PROBE_STORE_CURL_CONF", None)
+if _people_n == 11866 and _captured_remote:
+    ok("the aggregate reader parsed its synthetic SPARQL response")
+else:
+    bad(f"aggregate reader returned {_people_n!r} with capture={_captured_remote!r}")
+_remote_people_cmd = _captured_remote[0][-1] if _captured_remote else ""
+_shells = ["/bin/sh"]
+if pathlib.Path("/bin/zsh").is_file():
+    _shells.append("/bin/zsh")
+else:
+    print("  [SKIP] /bin/zsh is absent on this runner; the macOS job supplies the zsh arm")
+for _shell in _shells:
+    _args_out = work / ("curl-argv-" + pathlib.Path(_shell).name)
+    _env = dict(os.environ, HOME=str(_fake_home), PATH=str(_fake_bin) + ":/usr/bin:/bin",
+                CURL_ARGS=str(_args_out))
+    _proc = _orig_subprocess_run([_shell, "-c", _remote_people_cmd], env=_env,
+                                 capture_output=True, check=False, timeout=20)
+    _argv = _args_out.read_text().splitlines() if _args_out.is_file() else []
+    _separate = "-K" in _argv and _argv[_argv.index("-K") + 1] == str(_fake_conf)
+    _combined = any(a.startswith("-K ") for a in _argv)
+    if _proc.returncode == 0 and _separate and not _combined:
+        ok(f"{_shell}: curl received -K and the config path as separate arguments")
+    else:
+        bad(f"{_shell}: rc={_proc.returncode} argv={_argv!r}")
+
+print()
 print(f"== {PASS} pass / {FAIL} fail / {PASS + FAIL} total ==")
 sys.exit(1 if FAIL else 0)

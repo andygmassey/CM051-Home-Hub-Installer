@@ -452,14 +452,26 @@ def test_people_count_agreement_passes_with_the_seed_and_the_cap_is_a_probe_tole
     assert v2.startswith("CANNOT-RUN") and "NO DRAIN SIGNAL ARRIVED" in text2, text2
 
 
-def test_seed_skips_when_the_box_has_real_contacts_and_writes_nothing(stores, home):
+def test_real_contacts_seed_only_the_two_lookalike_controls_and_cleanup_preserves_the_customer(stores, home):
     stores.g.update(
-        'PREFIX pwg: <%s> INSERT DATA { <%s> a pwg:Person ; pwg:hasIdentifier <urn:x:c> . '
-        '<urn:x:c> pwg:identifierType "icloud_contact_uid" ; pwg:identifierValue "SYNTH-REAL" }' % (PWG, CUSTOMER))
-    before = len(stores.g)
+        'PREFIX pwg: <%s> INSERT DATA { <%s> a pwg:Person ; pwg:displayName "Sam Doe" ; '
+        'pwg:hasIdentifier <urn:x:c> . <urn:x:c> pwg:identifierType "icloud_contact_uid" ; '
+        'pwg:identifierValue "SYNTH-REAL" }' % (PWG, CUSTOMER))
     state, log = run_seed(home, stores)
-    assert state == "skipped-real-contacts", log
-    assert len(stores.g) == before and not stores.points
+    assert state == "seeded-lookalikes", log
+    assert stores.person_count() == 3, log
+    assert live_persons(stores, "+447700900109") == 1
+    assert not stores.g.query(
+        'PREFIX pwg: <%s> ASK { ?p pwg:hasIdentifier ?i . ?i pwg:identifierValue "%s" }'
+        % (PWG, fx.card_uid(1))).askAnswer, "the full cold-box cast must not enter a real-contact box"
+    assert uri_of(stores, LOOKALIKE) in embedded_uris(stores)
+    assert uri_of(stores, LOOKALIKE_NOPHONE) in embedded_uris(stores)
+    v, text = probe("people_stores_reconcile", home, stores, seed_knobs(home))
+    assert v.startswith("PASS"), text
+    assert "look-alike control, phone        : 1/1" in text, text
+    assert run_forget(home, stores) == "removed"
+    assert stores.person_count() == 1
+    assert embedded_uris(stores) == {CUSTOMER}
 
 
 def test_a_second_seed_is_idempotent(stores, home):

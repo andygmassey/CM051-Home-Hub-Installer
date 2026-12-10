@@ -1224,9 +1224,9 @@ def _people_count_for_timeout(cm051_dir: Path) -> Optional[int]:
         "OSTLER_PROBE_STORE_CURL_CONF", "$HOME/.ostler/secrets/store-curl.conf"
     )
     remote_cmd = (
-        "conf=\"{conf}\"; k=\"\"; "
-        "[ -r \"$conf\" ] 2>/dev/null && k=\"-K $conf\"; "
-        "curl -sS --noproxy '*' -m 10 -G $k 'http://127.0.0.1:7878/query' "
+        "conf=\"{conf}\"; set --; "
+        "[ -r \"$conf\" ] 2>/dev/null && set -- -K \"$conf\"; "
+        "curl -sS --noproxy '*' -m 10 -G \"$@\" 'http://127.0.0.1:7878/query' "
         "--data-urlencode 'query={query}' -H 'Accept: application/sparql-results+json'"
     ).format(conf=store_conf, query=_PEOPLE_COUNT_QUERY)
     try:

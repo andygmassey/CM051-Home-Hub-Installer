@@ -62,12 +62,25 @@ _ccs_apply_script() {
 rm -f \$HOME/.walk-contact-cards-seed-ts
 cd \$PIPE || { echo failed-no-pipeline-dir; exit 0; }
 real=\$(\$PY \$D/contact_cards_fixture.py guard 2>\$D/guard.err | tail -n 1)
-case \"\$real\" in ''|*[!0-9]*) cat \$D/guard.err >&2; echo failed-guard; exit 0 ;; 0) : ;; *) echo skipped-real-contacts; exit 0 ;; esac
-\$PY \$D/contact_cards_fixture.py stage \$D >/dev/null || { echo failed-stage-cards; exit 0; }
+case \"\$real\" in ''|*[!0-9]*) cat \$D/guard.err >&2; echo failed-guard; exit 0 ;; 0) mode=full ;; *) mode=lookalikes ;; esac
+if [ \"\$mode\" = lookalikes ]; then
+    \$PY \$D/contact_cards_fixture.py stage-lookalikes \$D >/dev/null || { echo failed-stage-cards; exit 0; }
+else
+    \$PY \$D/contact_cards_fixture.py stage \$D >/dev/null || { echo failed-stage-cards; exit 0; }
+fi
 j=\$(\$PY -m contact_syncer.syncer --vcf \$D/cards.vcf --graph-endpoint \"\$OXI\" 2>\$D/syncer.log | tail -n 1)
 n=\$(printf %s \"\$j\" | /usr/bin/python3 -c 'import json,sys; print(int(json.loads(sys.stdin.read()).get(\"imported\", -1)))')
 case \"\$n\" in ''|*[!0-9]*|0) echo failed-syncer-imported-\${n:-nothing}; exit 0 ;; esac
 [ -x \$FDAPY ] || { echo failed-no-ingest-venv; exit 0; }
+if [ \"\$mode\" = lookalikes ]; then
+    \$FDAPY -c 'import json; from ostler_fda import pwg_ingest
+q = pwg_ingest.ingest_people_to_qdrant()
+print(json.dumps({\"vectors\": q.get(\"status\")}))' >\$D/ingest.log 2>&1 || { echo failed-ingest-or-merge; exit 0; }
+    v=\$(\$PY \$D/contact_cards_fixture.py verify-lookalikes 2>\$D/verify.err | tail -n 1)
+    case \"\$v\" in seeded-lookalikes) date +%s > \$HOME/.walk-contact-cards-seed-ts ;; esac
+    echo \"\$v\"
+    exit 0
+fi
 \$FDAPY -c 'import json,sys; from pathlib import Path
 from ostler_fda import pwg_ingest, dedupe_merge
 r = pwg_ingest.ingest_imessage(Path(sys.argv[1])); m = dedupe_merge.run()
@@ -90,7 +103,7 @@ contact_cards_apply() {
     state="${state:-failed-no-answer}"
     printf '  %s\n\n' "$state"
     printf '%s\n' "$state" > "${HOME}/.walk-contact-cards-seed-run" 2>/dev/null || true
-    case "$state" in seeded|skipped-real-contacts) return 0 ;; *) return 1 ;; esac
+    case "$state" in seeded|seeded-lookalikes) return 0 ;; *) return 1 ;; esac
 }
 
 # Forget: delete the cast, surface forget's stderr, then remove the whole staged
