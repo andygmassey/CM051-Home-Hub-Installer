@@ -105,6 +105,7 @@ test_abort_still_reports_when_the_close_fails.sh	WIRED	.github/workflows/install
 test_address_book_photos_reach_photo_dir.py	WIRED	.github/workflows/address-book-source-guard.yml
 test_ai_conversations_default_to_the_locked_privacy_level.py	WIRED	.github/workflows/privacy-spine.yml
 test_ai_conversations_leg_wired.sh	WIRED	.github/workflows/tests-unwired-sweep-al.yml
+test_ai_conversations_source_default_pin.py	WIRED	.github/workflows/g7-gate-copies.yml
 test_ai_model_env_contract.sh	WIRED	.github/workflows/install-gui-contract.yml
 test_aiconv_agent_not_registered_without_owner_email.sh	WIRED	.github/workflows/cold-box-source-truth.yml
 test_aiconv_hydrate_honesty.sh	WIRED	.github/workflows/cold-box-source-truth.yml
@@ -218,6 +219,7 @@ test_cm048_exit_75_when_the_sink_is_unreachable.py	WIRED	.github/workflows/catch
 test_cm048_gateway_extracts_owner_turns_only.py	WIRED	.github/workflows/cm048-participants-as-strings.yml
 test_cm048_handle_resolver.py	WIRED	.github/workflows/cm048-participants-as-strings.yml
 test_cm048_ios_unnamed_speaker_reaches_naming.py	WIRED	.github/workflows/cm048-participants-as-strings.yml
+test_cm048_minor_registry_vendored.py	WIRED	.github/workflows/cm048-participants-as-strings.yml
 test_cm048_multilingual_vendored.py	WIRED	.github/workflows/cm048-multilingual-output.yml
 test_cm048_participants_as_strings.py	WIRED	.github/workflows/cm048-participants-as-strings.yml
 test_cm048_participants_line_display_names_only.py	WIRED	.github/workflows/cm048-participants-as-strings.yml
@@ -367,6 +369,7 @@ test_doctor_probe_cap_exceeds_the_command.sh	WIRED	.github/workflows/cold-box-so
 test_doctor_probe_errtrap_regression.sh	WIRED	.github/workflows/tests-unwired-sweep-al.yml
 test_doctor_probe_non_fatal.sh	WIRED	.github/workflows/tests-unwired-sweep-al.yml
 test_doctor_proxy_paths_predicate.sh	WIRED	.github/workflows/launchagent-success-verification.yml
+test_doctor_proxy_pins_the_privacy_destination.py	WIRED	.github/workflows/safari-extension-paired-bearer.yml
 test_doctor_reminders_list_removed.py	WIRED	.github/workflows/cm048-participants-as-strings.yml
 test_doctor_repo_fallback.sh	WIRED	.github/workflows/tests-unwired-sweep-al.yml
 test_doctor_routines_are_measured_live.py	WIRED	.github/workflows/vendor-integrity.yml
@@ -411,11 +414,14 @@ test_end_of_install_confirmation.sh	WIRED	.github/workflows/install-gui-contract
 test_engine_provenance_never_claims_what_it_did_not_install.sh	WIRED	.github/workflows/engine-provenance.yml
 test_engine_supervisor_judges_the_ports_not_colima_list.sh	WIRED	.github/workflows/vendor-integrity.yml
 test_engine_supervisor_logind_selfheal.sh	WIRED	.github/workflows/vendor-integrity.yml
+test_enrich_agent_installs_without_exports.sh	WIRED	.github/workflows/install-abort-and-egress.yml
 test_enrich_budget.sh	WIRED	.github/workflows/enrich-budget.yml
 test_enrich_kickstart_cannot_block_ingest.sh	WIRED	.github/workflows/install-sh-cannot-wedge-the-box.yml
+test_enrich_tick_empty_store_exits_clean.sh	WIRED	.github/workflows/enrichment-reaches-corpus.yml
 test_enrichment_has_a_recurring_invoker.sh	WIRED	.github/workflows/enrichment-invoker.yml
 test_enrichment_honours_a_decline.sh	WIRED	.github/workflows/enrichment-reaches-corpus.yml
 test_enrichment_identity_and_disclosure.sh	WIRED	.github/workflows/launchd-plist-paths.yml
+test_enrichment_on_by_default_with_optout.sh	WIRED	.github/workflows/install-abort-and-egress.yml
 test_enrichment_optin_is_owed_after_v1_0_36.sh	WIRED	.github/workflows/install-abort-and-egress.yml
 test_enrichment_reaches_the_corpus.sh	WIRED	.github/workflows/enrichment-reaches-corpus.yml
 test_enrichqueue_retries_not_drops.py	WIRED	.github/workflows/memory-assert-answers-under-load.yml
@@ -527,6 +533,7 @@ test_hydrate_people_wired.sh	WIRED	.github/workflows/zero-payload-is-not-ok.yml
 test_hydrate_reminders_wired.sh	WIRED	.github/workflows/zero-payload-is-not-ok.yml
 test_hydrate_sentinel_change_fields.sh	WIRED	.github/workflows/hydrate-sentinel.yml
 test_hydrate_sentinel_not_on_error.sh	WIRED	.github/workflows/hydrate-sentinel.yml
+test_hydration_upstream_timeout_covers_the_measured_latency.py	WIRED	.github/workflows/catchup-machinery.yml
 test_i22_timeline_keeps_meeting_time.py	WIRED	.github/workflows/timeline-dates-with-offset.yml
 test_i22b_allday_backfill.py	WIRED	.github/workflows/timeline-dates-with-offset.yml
 test_ical_server_vendor_wired.sh	WIRED	.github/workflows/vendor-integrity.yml
@@ -549,6 +556,7 @@ test_install_creates_the_coach_db_keyed.py	WIRED	.github/workflows/coach-db-crea
 test_install_daily_briefs.sh	WIRED	.github/workflows/tests-unwired-sweep-al.yml
 test_install_depth_reports_a_trustworthy_number.sh	WIRED	.github/workflows/cold-box-source-truth.yml
 test_install_diagnostics_survive_the_run.sh	WIRED	.github/workflows/install-diagnostics-durable.yml
+test_install_enrich_reinstall_default.sh	WIRED	.github/workflows/vendor-integrity.yml
 test_install_error_honesty_counts_import_errors.sh	WIRED	.github/workflows/import-path-error-honesty.yml
 test_install_first_month_free.sh	WIRED	.github/workflows/tests-unwired-sweep-al.yml
 test_install_gui_contract.py	WIRED	.github/workflows/install-gui-contract.yml
@@ -595,6 +603,7 @@ test_legal_prevails_note_on_every_legal_prompt.py	WIRED	.github/workflows/l10n-c
 test_legal_style_lines_are_legal_keys.py	WIRED	.github/workflows/l10n-check.yml
 test_legal_text_says_english_prevails.sh	WIRED	.github/workflows/consent-data-handling.yml
 test_licence_gate.sh	WIRED	.github/workflows/licence-gate.yml
+test_licence_plan_reaches_the_gate.sh	WIRED	.github/workflows/licence-gate.yml
 test_licence_tier_reaches_the_hub.sh	WIRED	.github/workflows/licence-gate.yml
 test_limactl_egress_is_attributed.py	WIRED	.github/workflows/install-abort-and-egress.yml
 test_linkedin_export_detect.sh	WIRED	.github/workflows/tests-unwired-sweep-al.yml
@@ -624,6 +633,7 @@ test_meeting_briefs_say_when_they_cannot_run.py	WIRED	.github/workflows/status-h
 test_memory_about_you.py	WIRED	.github/workflows/writer-reader-vocabulary.yml
 test_memory_assert_answers_inside_the_probe_timeout.py	WIRED	.github/workflows/memory-assert-answers-under-load.yml
 test_memory_embeddings_wired.sh	WIRED	.github/workflows/memory-embeddings.yml
+test_memory_list_l3_never_leaves_for_non_owner.py	WIRED	.github/workflows/writer-reader-vocabulary.yml
 test_merge_journal_records_keyed_identifier_hashes.py	WIRED	.github/workflows/exact-identifier-merge.yml
 test_merge_survivor_takes_highest_name_tier.py	WIRED	.github/workflows/walk-record-gate.yml
 test_mergeable_unknown_is_not_clean.sh	WIRED	.github/workflows/cut-gate-wrappers.yml
@@ -652,6 +662,8 @@ test_no_function_is_called_before_it_is_defined.sh	WIRED	.github/workflows/cold-
 test_no_gate_execs_a_pinned_image.sh	WIRED	.github/workflows/cut-gate-wrappers.yml
 test_no_heavy_job_bypasses_the_chat_yield.sh	WIRED	.github/workflows/ingest-slot.yml
 test_no_internal_codenames_in_customer_strings.sh	WIRED	.github/workflows/rule-09-strings-check.yml
+test_no_l3_probe_selftests.sh	WIRED	.github/workflows/cannotrun-instruments.yml
+test_no_l3_seed_real_store.py	WIRED	.github/workflows/cannotrun-instruments.yml
 test_no_literal_backslash_n_in_strings.sh	WIRED	.github/workflows/consent-data-handling.yml
 test_no_live_command_substitution_in_heredocs.sh	WIRED	.github/workflows/install-heredoc-honesty.yml
 test_no_local_cuts.sh	WIRED	.github/workflows/cut.yml
@@ -713,6 +725,7 @@ test_owner_language_from_installer.sh	WIRED	.github/workflows/tests-unwired-swee
 test_owner_name_id_never_empty.sh	WIRED	.github/workflows/tests-unwired-sweep-mz.yml
 test_owner_node_is_minted_and_read.py	WIRED	.github/workflows/owner-node-is-minted.yml
 test_owner_score_instrument_is_valid.sh	WIRED	.github/workflows/owner-score-instrument.yml
+test_owner_token_seed.sh	WIRED	.github/workflows/secrets-dir-mode.yml
 test_oxigraph_proxy_credential.sh	WIRED	.github/workflows/store-host-exposure.yml
 test_parser_claims_do_not_cross_services.py	WIRED	.github/workflows/parser-claim-separation.yml
 test_passive_plays_are_not_likes.py	WIRED	.github/workflows/misclassified-things.yml
@@ -842,6 +855,7 @@ test_scheduled_agent_failure_is_loud.sh	WIRED	.github/workflows/scheduled-agent-
 test_scheduled_brief_probe.sh	WIRED	.github/workflows/scheduled-brief-delivery-probe.yml
 test_secrets_are_documented.sh	WIRED	.github/workflows/secrets-are-documented.yml
 test_section_contract.sh	WIRED	.github/workflows/section-contract.yml
+test_seed_oracle_setup.sh	WIRED	.github/workflows/walk-record-gate.yml
 test_send_safety_probes.sh	WIRED	.github/workflows/send-safety-probes.yml
 test_sensitive_artefacts_guard_fires.sh	WIRED	.github/workflows/sensitive-artefact-exposure.yml
 test_sensitive_artefacts_not_world_readable.sh	WIRED	.github/workflows/sensitive-artefact-exposure.yml
@@ -894,6 +908,7 @@ test_store_port_first_install_stale_store.sh	WIRED	.github/workflows/cut-gate-wr
 test_stores_guard_fires.sh	WIRED	.github/workflows/store-host-exposure.yml
 test_stores_publish_no_host_port.sh	WIRED	.github/workflows/store-host-exposure.yml
 test_strict_checks_are_back_on_before_a_cut.py	WIRED	.github/workflows/cut.yml
+test_strings_never_claim_30_days_included_pro.sh	WIRED	.github/workflows/tests-unwired-sweep-al.yml
 test_subscription_activation_path.sh	WIRED	.github/workflows/tests-unwired-sweep-mz.yml
 test_sudo_gate_accepts_passwordless_sudo.sh	WIRED	.github/workflows/colima-autostart.yml
 test_suppress_suggestions_loopback_reaches_the_store.py	WIRED	.github/workflows/suppress-suggestions-loopback.yml
@@ -911,6 +926,7 @@ test_tailscale_signin_opens_one_tab.sh	WIRED	.github/workflows/wiki-tailnet-gate
 test_tailscale_signin_reaps_up.sh	WIRED	.github/workflows/wiki-tailnet-gate.yml
 test_takeout_split_zip_no_abort.sh	WIRED	.github/workflows/tests-unwired-sweep-mz.yml
 test_telemetry_egress_off.sh	WIRED	.github/workflows/install-abort-and-egress.yml
+test_tests_never_write_the_real_home.py	WIRED	.github/workflows/person-removal-audit.yml
 test_the_brief_guard_can_tell_its_own_failure_from_a_clean_result.sh	WIRED	.github/workflows/status-honesty-meetings-doctor.yml
 test_the_config_does_not_promise_encryption_that_never_happens.sh	WIRED	.github/workflows/licence-permissions-and-false-promises.yml
 test_the_consent_button_is_not_below_the_fold.py	WIRED	.github/workflows/swift-tests.yml
@@ -1112,13 +1128,20 @@ test_vendored_derive_tiers_and_rollup.py	WIRED	.github/workflows/derived-prefere
 test_vendored_derived_negatives_survive_cap.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_derived_route_privacy_level.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_employer_outbound_l3.py	WIRED	.github/workflows/forget-reaches-every-graph.yml
+test_vendored_enrich_batch_client_counts.py	WIRED	.github/workflows/derived-preferences.yml
+test_vendored_enrich_contact_loader.py	WIRED	.github/workflows/derived-preferences.yml
+test_vendored_enrich_outbound_refuses_l2_and_legacy.py	WIRED	.github/workflows/derived-preferences.yml
+test_vendored_enrich_person_names.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_enrich_representative_first.py	WIRED	.github/workflows/derived-preferences.yml
+test_vendored_enrich_seed_lookups.py	WIRED	.github/workflows/derived-preferences.yml
+test_vendored_enrich_venue_names.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_fda_writes_the_usage_journal.sh	WIRED	.github/workflows/usage-journal-producers.yml
 test_vendored_food_evidence_reaches_smart_preferences.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_gws_never_spawned_without_consent.py	WIRED	.github/workflows/forget-reaches-every-graph.yml
 test_vendored_is_possible_phone_14_digit_gap.py	WIRED	.github/workflows/walk-defect-d-phone-identifier-guard.yml
 test_vendored_linkedin_career_reaches_the_derive_engine.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_logs_carry_no_personal_values.py	WIRED	.github/workflows/no-pii-in-logs.yml
+test_vendored_max_privacy_fails_closed.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_people_writers_never_overwrite_on_a_failed_read.py	WIRED	.github/workflows/people-writers-never-overwrite-on-failed-read.yml
 test_vendored_qid_pass_reaches_the_thematic_rollup.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_register_pii.sh	WIRED	.github/workflows/consent-data-handling.yml
@@ -1126,8 +1149,10 @@ test_vendored_social_writers_store_the_preserved_fields.py	WIRED	.github/workflo
 test_vendored_stated_preferences_reach_the_derive_engine.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_stated_transcripts_reach_the_derive_engine.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_syncer_refuses_a_non_phone_value_as_a_phone_identifier.py	WIRED	.github/workflows/walk-defect-d-phone-identifier-guard.yml
+test_vendored_thematic_withholds_unlevelled_and_health.py	WIRED	.github/workflows/derived-preferences.yml
 test_vendored_tidy_cross_strategy_phone_visibility.py	WIRED	.github/workflows/walk-defect-e-duplicate-evidence-guard.yml
 test_vendored_timeline_outbound_l3.py	WIRED	.github/workflows/forget-reaches-every-graph.yml
+test_vendored_whoop_health_floor.py	WIRED	.github/workflows/derived-preferences.yml
 test_venvs_install_store_shim.sh	WIRED	.github/workflows/venv-store-shim.yml
 test_verification_and_order_senders_are_not_people.py	WIRED	.github/workflows/hub-screens-and-106c.yml
 test_verify_appcast_published.sh	WIRED	.github/workflows/appcast-ship-wiring.yml
@@ -1139,6 +1164,7 @@ test_verify_test_wiring.sh	WIRED	.github/workflows/test-wiring.yml
 test_version_gate_refuses_a_tautology.sh	WIRED	.github/workflows/version-gate-not-tautological.yml
 test_vm_size_from_host_ram.sh	WIRED	.github/workflows/upgrade-payload-shape.yml
 test_voice_consent_matches_catalogue.sh	WIRED	.github/workflows/consent-data-handling.yml
+test_walk134_thin_walk_probes.sh	WIRED	.github/workflows/walk134-thin-walk-probes.yml
 test_walk_arms_distinguish_cannot_run_from_fail.sh	WIRED	.github/workflows/cut-gate-wrappers.yml
 test_walk_cleanup_runs_on_abort.sh	WIRED	.github/workflows/hub-screens-and-106c.yml
 test_walk_driver_cancel_is_not_a_build_verdict.sh	WIRED	.github/workflows/cold-box-source-truth.yml
@@ -1228,6 +1254,7 @@ gui/OstlerInstallerTests/OnboardingButtonFooterProofTests.swift	WIRED	.github/wo
 gui/OstlerInstallerTests/OnboardingQuestionViewSnapshotTests.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/OnboardingQuestionXOfYTests.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/OpenWikiDeepLinkTests.swift	WIRED	.github/workflows/swift-tests.yml
+gui/OstlerInstallerTests/OwnerSecretHeaderTest.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/PairingFailureMessageTests.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/PairingQRAutoShowTest.swift	WIRED	.github/workflows/swift-tests.yml
 gui/OstlerInstallerTests/PassphraseMismatchUXTests.swift	WIRED	.github/workflows/swift-tests.yml
@@ -1253,6 +1280,7 @@ context-refresh/tests/test_about_you_excludes_other_peoples_facts.py	WIRED	.gith
 context-refresh/tests/test_confirmed_section_projects_the_privacy_level.py	WIRED	.github/workflows/context-digest-auth.yml
 context-refresh/tests/test_context_digest_auth.py	WIRED	.github/workflows/context-digest-auth.yml
 context-refresh/tests/test_digest_cap_trims_lines_not_blocks.py	WIRED	.github/workflows/context-digest-auth.yml
+context-refresh/tests/test_digest_declares_model_route.py	WIRED	.github/workflows/context-digest-auth.yml
 context-refresh/tests/test_digest_knows_its_owner.py	WIRED	.github/workflows/context-digest-auth.yml
 context-refresh/tests/test_digest_reads_derived_preferences.py	WIRED	.github/workflows/context-digest-auth.yml
 context-refresh/tests/test_digest_size_cap_keeps_preferences.py	WIRED	.github/workflows/context-digest-auth.yml

@@ -23,20 +23,28 @@ returns degraded=false.
 
 from __future__ import annotations
 
+import os as _os
+import sys as _sys
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Callable, List, Optional, Tuple
+
+# pwg_privacy sits at the repo root (beside privacy_scale.py), as for ical-server.py.
+_REPO_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+if _REPO_ROOT not in _sys.path:
+    _sys.path.insert(0, _REPO_ROOT)
+import pwg_privacy  # noqa: E402  the one outbound table
+import pwg_privacy_readers as _pr  # noqa: E402
 
 CONTRACT_VERSION = "derived-preferences.v1"
 
 # --- Namespaces + graph (mirrors CM019 derive/model.py, Chunk 1) ------------
 PWG_NS = "https://schema.ostler.ai/ontology#"
 ENRICH_NS = "https://schema.ostler.ai/enrichment/ontology#"
-# The levels a derived node may carry and still be served. L3 is never served and
-# neither is a level that is present but not one of these (pwg_privacy doctrine:
-# an unparseable level fails closed). A node with NO level is served: it is
-# behavioural evidence, or a graph written before CM019 #423.
-SERVED_PRIVACY_LEVELS = ("L0", "L1", "L2")
+# Derived nodes are routed through pwg_privacy.may_leave like every other Hub
+# route (Archie, 2026-11-17). The SQL does not filter on level: the Python gate
+# decides, so the outbound table is the only decider. A node with NO level is
+# served as LEGACY (behavioural evidence, or a graph written before CM019 #423).
 # A stated dislike is rare and decisive ("never serve me coriander"), but the
 # round-robin cap ranks it by confidence among hundreds of likes. Negatives are
 # therefore read in their own pass, bounded here and NOT counted against `limit`.
@@ -60,6 +68,7 @@ class AffinityView:
     node: str = ""       # the derived node's URI, to resolve "because" later
     tier: str = ""       # "broad" | "specific"; "" for graphs written before tiers
     privacy: str = ""    # highest privacy level of the evidence (CM019 #423); "" = none stated
+    privacy_label: str = ""  # "private" when served to owner_local as L3 / untagged / legacy L0
 
 
 def interleave_by_category(views, limit: int) -> list:
@@ -102,9 +111,12 @@ class DerivedGraphReader:
     would double every row.
     """
 
-    def __init__(self, sparql: Callable[[str], list], derived_graph: str = DERIVED_GRAPH):
+    def __init__(self, sparql: Callable[[str], list], derived_graph: str = DERIVED_GRAPH,
+                 destination: Optional[str] = None):
         self._sparql = sparql
         self._graph = derived_graph
+        # The request's destination. undeclared or unknown = unknown (strictest) (fail closed).
+        self.destination = pwg_privacy.resolve_destination(destination)
 
     def get_derived_preferences(
         self,
@@ -115,10 +127,9 @@ class DerivedGraphReader:
         negative_only: bool = False,
         **_kw,
     ) -> List[AffinityView]:
-        served = ", ".join(f'"{lvl}"' for lvl in SERVED_PRIVACY_LEVELS)
         q = (
             f"PREFIX pwg: <{PWG_NS}>\n"
-            "SELECT ?s ?dimension ?subject ?strength ?confidence ?intensity ?category ?tier ?privacy WHERE {\n"
+            "SELECT ?s ?dimension ?subject ?strength ?confidence ?intensity ?category ?tier ?privacy ?scale WHERE {\n"
             f"  GRAPH <{self._graph}> {{\n"
             "    ?s a pwg:DerivedPreference ;\n"
             "       pwg:dimension ?dimension ;\n"
@@ -128,8 +139,8 @@ class DerivedGraphReader:
             "    OPTIONAL { ?s pwg:intensityTier ?intensity }\n"
             "    OPTIONAL { ?s pwg:category ?category }\n"
             "    OPTIONAL { ?s pwg:tier ?tier }\n"
-            "    OPTIONAL { ?s pwg:privacyLevel ?privacy }\n"
-            f"    FILTER(!BOUND(?privacy) || UCASE(STR(?privacy)) IN ({served}))\n"
+            "    " + _pr.optional_level("s", "privacy") + "\n"
+            "    OPTIONAL { ?s pwg:privacyScale ?scale }\n"
             f"    FILTER(?confidence >= {float(min_confidence)})\n"
             + ("    FILTER(?strength < 0)\n" if negative_only else "")
             + "  }\n"
@@ -144,8 +155,11 @@ class DerivedGraphReader:
         views: List[AffinityView] = []
         for b in self._sparql(q):
             privacy = (b.get("privacy") or "").strip().upper()
-            if privacy and privacy not in SERVED_PRIVACY_LEVELS:
-                # Belt to the query's braces: never serve an L3 or unparseable row.
+            # The outbound table decides, per destination. A relabelled L0 carries
+            # privacyScale stamp; an unmigrated L0 is withheld by legacy_l0_guard.
+            _rec = {"privacy_level": privacy,
+                    pwg_privacy.CANONICAL_SCALE_KEY: b.get("scale") or ""}
+            if not pwg_privacy.outbound_ok(_rec, destination=self.destination):
                 continue
             subj_uri = b.get("s")
             because = (
@@ -165,6 +179,8 @@ class DerivedGraphReader:
                     node=subj_uri or "",
                     tier=b.get("tier") or "",
                     privacy=privacy,
+                    privacy_label=pwg_privacy.served_label(
+                        _rec, destination=self.destination) or "",
                 )
             )
         return views
@@ -215,6 +231,27 @@ class DerivedGraphReader:
         )
         keep = [v for v in rows if v.strength < 0 and _view_key(v) not in exclude][: int(limit)]
         return [replace(v, because=self._evidence_titles(v.node)) for v in keep]
+
+    def count_held_back_by_level(self) -> dict:
+        """Every DerivedPreference node in the derived graph, unfiltered by the
+        privacy gate, as {level: count}. The empty key is a node with NO level
+        (fail closed: served only where unlevelled nodes are, i.e. never off-box).
+        Used only to say what exists when the gate serves nothing, so an empty
+        answer can say "held back" rather than "not materialized yet"."""
+        q = (
+            f"PREFIX pwg: <{PWG_NS}>\n"
+            "SELECT ?privacy (COUNT(DISTINCT ?s) AS ?n) WHERE {\n"
+            f"  GRAPH <{self._graph}> {{\n"
+            "    ?s a pwg:DerivedPreference .\n"
+            "    OPTIONAL { ?s pwg:privacyLevel ?privacy }\n"
+            "  }\n"
+            "} GROUP BY ?privacy"
+        )
+        out: dict = {}
+        for b in self._sparql(q):
+            level = (b.get("privacy") or "").strip().upper()
+            out[level] = out.get(level, 0) + int(b.get("n") or 0)
+        return out
 
     def _evidence_titles(self, node_uri: str, limit: int = 3) -> tuple:
         """Titles behind a node: its own pwg:evidenceTitle first (written by the
@@ -278,7 +315,22 @@ def _item(view) -> dict:
     # (same shape as CM019 derive/endpoint.py, PWG #423).
     if getattr(view, "privacy", ""):
         d["privacy_level"] = view.privacy
+    if getattr(view, "privacy_label", ""):
+        d["privacy_label"] = view.privacy_label
     return d
+
+
+def _count_held_back(reader):
+    """{level: count} of every derived node. A reader with no count method (a
+    legacy test double) keeps the old wording: {} . A count that FAILED is None,
+    which is not zero and is never reported as "not materialized"."""
+    counter = getattr(reader, "count_held_back_by_level", None)
+    if counter is None:
+        return {}
+    try:
+        return counter()
+    except Exception:  # noqa: BLE001  an unreadable count is not an empty graph
+        return None
 
 
 def build_derived_preferences_response(
@@ -337,11 +389,29 @@ def build_derived_preferences_response(
         }
 
     if not views:  # empty graph is NOT a healthy empty result
-        reason = (
-            "no derived preferences materialized yet"
-            if tier == "all"
-            else f"no derived preferences materialized yet in the {tier} tier (tier=all shows every tier)"
-        )
+        # Say what is true. "Not materialized yet" only when the graph holds 0
+        # nodes; when nodes exist but the gate serves none, say how many are held
+        # back and by which level (CB136-DERIVED-EMPTY-IS-WITHHELD).
+        held = _count_held_back(reader)
+        total = sum(held.values()) if held else 0
+        if held is None:
+            reason = "derived preferences could not be counted; none served"
+        elif total == 0:
+            reason = (
+                "no derived preferences materialized yet"
+                if tier == "all"
+                else f"no derived preferences materialized yet in the {tier} tier (tier=all shows every tier)"
+            )
+        else:
+            detail = ", ".join(
+                f"{n} {'with no level' if lvl == '' else 'at ' + lvl}" for lvl, n in sorted(held.items())
+            )
+            if tier == "all":
+                reason = (f"{total} derived preferences held back by privacy level ({detail}); "
+                          "none are served at this destination")
+            else:
+                reason = (f"no derived preferences served in the {tier} tier; {total} exist ({detail}), "
+                          "held back by privacy level or tier (tier=all shows every tier)")
         return {
             "generated_at": ts,
             "items": [],

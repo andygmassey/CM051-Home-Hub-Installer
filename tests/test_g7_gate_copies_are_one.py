@@ -41,7 +41,7 @@ COPIES = (
     REPO / "vendor" / "cm052_ai_conversations" / "src" / "cm052" / "subscription_gate.py",
 )
 FDA_GATE = COPIES[0]
-PINNED_SHA256 = "b3c42937c78562afa4da297155117e77131f9cccfa8f6150c89dd5b7d4d5f161"
+PINNED_SHA256 = "e80d2d908ce20411ea1fecb3c2c01448ed1dcc3d4bcdfa2529ee4356692935e2"
 
 
 def _env(state: Path) -> dict:

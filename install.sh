@@ -425,7 +425,7 @@ _install_derive_preferences_agent() {
 	# Upgraded from a wrapper that kept no state: adopt the runner's own record.
 	if [[ ! -f "$TICK_STATE" && -f "$STATUS_FILE" && "$(_jf writer)" != "tick" ]]; then
 	    LAST_RUN_AT="$(_iso "$(_jf last_run_at)")"
-	    case "$(_jf outcome)" in written|empty) LAST_OK_AT="$LAST_RUN_AT" ;; esac
+	    case "$(_jf outcome)" in written) LAST_OK_AT="$LAST_RUN_AT" ;; esac
 	    LAST_NODES="$(_jf graph_node_count)"
 	    case "$LAST_NODES" in ''|*[!0-9]*) LAST_NODES="" ;; esac
 	fi
@@ -549,7 +549,7 @@ _install_derive_preferences_agent() {
 	        case "$(_jf outcome)" in
 	            written|empty)
 	                LAST_OK="$NOW"
-	                LAST_OK_AT="$LAST_RUN_AT"
+	                [[ "$(_jf outcome)" == written ]] && LAST_OK_AT="$LAST_RUN_AT"
 	                LAST_NODES="$(_jf graph_node_count)"
 	                case "$LAST_NODES" in ''|*[!0-9]*) LAST_NODES="" ;; esac
 	                ;;
@@ -1452,8 +1452,8 @@ if [[ "${OSTLER_UPGRADE_MODE:-0}" == "1" || "${OSTLER_UPGRADE_ROLLBACK:-0}" == "
         fi
         rm -f "${_dir}/people_rules.py" 2>/dev/null || true   # the one copy lives in services/shared
         # the ical-server's hard-imported siblings, staged exactly as the cold install does
-        [[ -f "${_UPG_PAYLOAD}/services/pwg_privacy.py" ]] \
-            && cp "${_UPG_PAYLOAD}/services/pwg_privacy.py" "${_root}/pwg_privacy.py" 2>>"${OSTLER_UPGRADE_LOG_PATH:-/dev/null}"
+        for _pf in pwg_privacy.py pwg_privacy_readers.py privacy_scale.py privacy_scale_canonical.tsv; do if [[ -f "${_UPG_PAYLOAD}/services/${_pf}" ]]; then \
+            cp "${_UPG_PAYLOAD}/services/${_pf}" "${_root}/${_pf}" 2>>"${OSTLER_UPGRADE_LOG_PATH:-/dev/null}"; fi; done; unset _pf
         if [[ -d "${_UPG_PAYLOAD}/services/ostler_hygiene" ]]; then
             rm -rf "${_root}/ostler_hygiene"
             cp -R "${_UPG_PAYLOAD}/services/ostler_hygiene" "${_root}/ostler_hygiene" 2>>"${OSTLER_UPGRADE_LOG_PATH:-/dev/null}"
@@ -3021,8 +3021,8 @@ _ostler_licence_refuse() {
 # must not silently become a window that never ends.
 OSTLER_LICENCE_TIER=""
 OSTLER_LICENCE_TIER_STATE="unverified"
-OSTLER_LICENCE_EXPIRES_AT=""
-export OSTLER_LICENCE_TIER OSTLER_LICENCE_TIER_STATE OSTLER_LICENCE_EXPIRES_AT
+OSTLER_LICENCE_EXPIRES_AT=""; OSTLER_LICENCE_PLAN=""
+export OSTLER_LICENCE_TIER OSTLER_LICENCE_TIER_STATE OSTLER_LICENCE_EXPIRES_AT OSTLER_LICENCE_PLAN
 
 if [[ "${OSTLER_DEV:-0}" == "1" || "$ALLOW_UNLICENSED" == "1" ]]; then
     # Loud on purpose, three times, matching the --allow-plaintext
@@ -3094,7 +3094,7 @@ else
     # below. Captured explicitly with `|| rc=$?` because `set -e` would
     # otherwise abort here and the customer would see nothing at all.
     _lic_rc=0
-    _lic_detail="$("$_lic_python" - "$OSTLER_LICENCE_FILE" "$_lic_pubkey" <<'OSTLER_LICENCE_VERIFY_PY'
+    _lic_py_src="$(cat <<'OSTLER_LICENCE_VERIFY_PY'
 # Verify a CM050 v1 licence file. Mirrors, decision for decision,
 # gui/OstlerInstaller/Auth/LicenseVerifier.swift:
 #
@@ -3317,7 +3317,7 @@ def resolve_tier(doc):
 
 
 def main():
-    path, pubkey_hex = sys.argv[1], sys.argv[2]
+    path, pubkey_hex, mode = sys.argv[1], sys.argv[2], (sys.argv[3] if len(sys.argv) > 3 else "")  # mode "plan": see the PASS path
     if not os.path.isfile(path):
         return RC_MISSING
     try:
@@ -3385,7 +3385,7 @@ def main():
         if expires < now:
             # The customer already knows the date; support needs it to
             # renew them.
-            sys.stdout.write(doc["update_window_expires_at"])
+            if mode != "plan": sys.stdout.write(doc["update_window_expires_at"])
             return RC_EXPIRED
     # THE PASS PATH NOW CARRIES THE TIER OUT, and that is the whole
     # point of HR015 #928: before this, a licence could carry a tier,
@@ -3417,7 +3417,7 @@ def main():
     # must be able to tell the difference.
     tier, tier_state = resolve_tier(doc)
     stamp = doc["update_window_expires_at"] if expires is not None else "unparseable"
-    sys.stdout.write("%s %s %s" % (tier_state, stamp, tier))
+    sys.stdout.write(("" if doc.get("plan") not in ("founding", "ff", "standard") else doc["plan"]) if mode == "plan" else "%s %s %s" % (tier_state, stamp, tier))
     return RC_OK
 
 
@@ -3429,7 +3429,7 @@ try:
 except Exception:
     sys.exit(RC_INTERNAL)
 OSTLER_LICENCE_VERIFY_PY
-)" || _lic_rc=$?
+)"; _lic_detail="$("$_lic_python" -c "$_lic_py_src" "$OSTLER_LICENCE_FILE" "$_lic_pubkey")" || _lic_rc=$?
 
     case "$_lic_rc" in
         0)  _ostler_licence_restrict_mode
@@ -3439,8 +3439,8 @@ OSTLER_LICENCE_VERIFY_PY
             # whitespace, and the heredoc emits the literal token
             # "unparseable" rather than a stamp it could not read.
             #
-            # A verifier that somehow printed nothing leaves the state
-            # at "unverified" rather than inventing "absent". Those are
+            OSTLER_LICENCE_PLAN="$("$_lic_python" -c "$_lic_py_src" "$OSTLER_LICENCE_FILE" "$_lic_pubkey" plan)" || OSTLER_LICENCE_PLAN=""  # plan: empty on any failure, never a default
+            # A verifier that printed nothing leaves the state at "unverified" rather than inventing "absent". Those are
             # different claims and only one of them is true.
             if [[ -n "$_lic_detail" ]]; then
                 OSTLER_LICENCE_TIER_STATE="${_lic_detail%% *}"
@@ -3493,7 +3493,7 @@ OSTLER_LICENCE_VERIFY_PY
         14) _ostler_licence_refuse "This licence expired on ${_lic_detail}." ;;        # i18n-exempt
         *)  _ostler_licence_refuse "The licence could not be checked." ;;              # i18n-exempt
     esac
-    unset _lic_python _lic_pubkey _lic_rc _lic_detail
+    unset _lic_python _lic_pubkey _lic_rc _lic_detail _lic_py_src
 fi
 
 # Test-only stop. Placed AFTER the gate, so it can only ever STOP the
@@ -4243,7 +4243,7 @@ _ostler_promote_prelaunch_tree() {
     # VALUE and never re-reads it:
     #     :9678   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
     #     :9723   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
-    # Its two top-level arming calls are :9732 and :17778, both of which run
+    # Its two top-level arming calls are :9732 and :17808, both of which run
     # while _ostler_set_paths still has OSTLER_DIR bound to the
     # /tmp/ostler-prelaunch-<pid> staging tree. :4225 above has just deleted
     # that tree and :4229 has just rebound OSTLER_DIR to the final one, so
@@ -4261,13 +4261,13 @@ _ostler_promote_prelaunch_tree() {
     # it four times over, all catalogued at :696: #177 baked a staging path
     # into the ollama-logrotate and ollama agent plists, #578 did it in nine
     # more plists, and the store-credential wiring default did it too. The
-    # WhatsApp Web session path did it again at :18573, where the note reads
+    # WhatsApp Web session path did it again at :18603, where the note reads
     # "The config FILE is promoted onto ~/.ostler/ later; the VALUE inside it
     # is not." This is the fifth. Counting it correctly matters, because the
     # recurrence is the finding.
     #
     # AND THE FIX BELOW IS AN INSTANCE FIX, WHICH THE FILE HAS ALREADY WARNED
-    # IS NOT ENOUGH. :18590 says of the previous one that its gate "is keyed to
+    # IS NOT ENOUGH. :18620 says of the previous one that its gate "is keyed to
     # the PLISTS by name", and that a gate keyed to a name does not cover a
     # class. The same is true of the gate added with this change: it is keyed
     # to THIS array. A gate that enumerates every staging-time capture and
@@ -4280,9 +4280,9 @@ _ostler_promote_prelaunch_tree() {
     # source order is execution order, so on that path the function does not
     # exist yet, and an unguarded call would print "command not found" and,
     # behind `|| true`, do nothing while looking applied. That path is harmless
-    # anyway: both armings (:9732, :17778) then run with OSTLER_DIR ALREADY
+    # anyway: both armings (:9732, :17808) then run with OSTLER_DIR ALREADY
     # rebound. The defect bites only when promote runs AFTER them, which is the
-    # :20787 / :20965 / :21122 / :21567 path. There the
+    # :20817 / :20995 / :21152 / :21597 path. There the
     # writer is defined, OSTLER_DIR is already final, and this call is the one
     # that actually closes the defect described above.
     if declare -f _ostler_write_store_curl_config >/dev/null 2>&1; then
@@ -13711,18 +13711,21 @@ echo ""
 # means the sentence underneath can state what was actually chosen instead of
 # describing a behaviour the customer may have just declined.
 #
-# Default seeded "n", for the same reason as consent_third_party: the GUI's
-# yesValue() treats an empty string as true, so an unseeded yesno arrives with
-# the Yes toggle pre-checked, and a pre-ticked box is not an opt-in.
+# Default seeded "y" (owner ruling this session: on by default, opt out at install
+# or later). The seed is explicit because the GUI's yesValue() treats an empty
+# string as true; an unseeded yesno is therefore Yes, and the seed must say so.
 #
 # Question registered as gui_read id=consent_enrichment, the same annotation
 # form ViewCopy.json uses for consent_third_party, consent_article_9 and
 # consent_spoken_capture. It renders through the generic help-text path today;
 # a dedicated SwiftUI body is a follow-up, not a blocker, because the HELP
 # string is written to read correctly as one run.
-OSTLER_ENRICH_AGENT_ENABLED=0
+# CB136-WALK-UPGRADE-PATH: a re-install reads the PRIOR answer from the FINAL tree
+# (OSTLER_FINAL_DIR/config/.env), because OSTLER_DIR is the staging tree when this
+# question runs. Unreadable prior file: n. No prior file (cold install): y, as before.
+OSTLER_ENRICH_AGENT_ENABLED=1
 legal_prevails_note
-ENRICH_CHOICE="$(gui_read "$MSG_PROMPT_CONSENT_ENRICHMENT_TITLE" yesno "n" "$MSG_PROMPT_CONSENT_ENRICHMENT_HELP" "" "consent_enrichment")"
+_ENRICH_DEFAULT=y; _PRIOR_ENRICH_DECISION=""; if [[ "${_OSTLER_FINAL_PREEXISTED:-}" == true && -e "${OSTLER_FINAL_DIR:-}/config/.env" ]]; then _PRIOR_ENRICH_DECISION="$(sed -n 's/^OSTLER_CONSENT_ENRICHMENT_DECISION=//p' "${OSTLER_FINAL_DIR:-}/config/.env")" || _PRIOR_ENRICH_DECISION="__UNREADABLE__"; _PRIOR_ENRICH_DECISION="${_PRIOR_ENRICH_DECISION##*$'\n'}"; _PRIOR_ENRICH_DECISION="${_PRIOR_ENRICH_DECISION%\"}"; _PRIOR_ENRICH_DECISION="${_PRIOR_ENRICH_DECISION#\"}"; fi; case "$_PRIOR_ENRICH_DECISION" in declined|__UNREADABLE__) _ENRICH_DEFAULT=n ;; esac; ENRICH_CHOICE="$(gui_read "$MSG_PROMPT_CONSENT_ENRICHMENT_TITLE" yesno "$_ENRICH_DEFAULT" "$MSG_PROMPT_CONSENT_ENRICHMENT_HELP" "" "consent_enrichment")"
 case "${ENRICH_CHOICE:-}" in
     y|Y) OSTLER_ENRICH_AGENT_ENABLED=1 ;;
     *)   OSTLER_ENRICH_AGENT_ENABLED=0 ;;
@@ -17627,6 +17630,33 @@ else
     ok "$(printf "$MSG_OK_SEEDED_PWG_SERVICE_TOKEN" "${SERVICE_TOKEN_FILE}")"
 fi
 
+# Owner token (CB137, CB137-PAIRCODE-MINT-UNAUTHENTICATED): the ONE owner
+# secret. Gates the pair-code mint and the minors write routes. Distinct from
+# service_token, which has many holders and must not carry owner powers.
+# Generated ONLY if absent, so re-install and upgrade KEEP it. Created under
+# umask 077 through a temp file, so it is never even briefly world-readable.
+# The value never reaches argv: openssl writes straight to the file.
+OWNER_TOKEN_FILE="${SECRETS_DIR}/owner_token"
+if [[ ! -e "$OWNER_TOKEN_FILE" ]]; then
+    umask_owner_orig=$(umask)
+    umask 0077
+    mkdir -p "$SECRETS_DIR"
+    chmod 700 "$SECRETS_DIR"
+    _owner_tmp="${OWNER_TOKEN_FILE}.tmp.$$"
+    if ! openssl rand -hex 32 > "$_owner_tmp"; then
+        rm -f "$_owner_tmp"
+        umask "$umask_owner_orig"
+        fail_with_code "ERR-14-STORE-OWNER-CREDENTIAL" "Could not generate the owner token. Re-run the installer."
+    fi
+    chmod 600 "$_owner_tmp"
+    mv -f "$_owner_tmp" "$OWNER_TOKEN_FILE"
+    umask "$umask_owner_orig"
+    unset umask_owner_orig _owner_tmp
+    ok "Owner token created at ${OWNER_TOKEN_FILE} (mode 600)"
+else
+    info "Keeping existing owner token at ${OWNER_TOKEN_FILE}"
+fi
+
 # ── Browser-extension credential (B3, #180) ───────────────────────
 #
 # THE DEFECT THIS CLOSES. Andy, 2026-09-02: *"no, it's a fucking BUG"*.
@@ -19839,7 +19869,7 @@ fi
 # Rust PR in ostler-assistant, filed as issue #1976; its call site would
 # be here, after the binary is staged and before the LaunchAgent starts.
 
-OSTLER_ASSISTANT_VERSION="${OSTLER_ASSISTANT_VERSION:-0.5.42}"
+OSTLER_ASSISTANT_VERSION="${OSTLER_ASSISTANT_VERSION:-0.5.45}"
 
 # Hard-coded last-known-good release. The fallback path below
 # retries against this version if the primary URL returns 404 /
@@ -19952,7 +19982,7 @@ OSTLER_ASSISTANT_TARGET="${OSTLER_ASSISTANT_TARGET:-aarch64-apple-darwin}"
 # A real 64-hex value => an ADDITIONAL hard check layered on top of
 # the Team-ID signature gate. Override at install time with
 # OSTLER_ASSISTANT_TARBALL_SHA256 for a bespoke release stream.
-DEFAULT_ASSISTANT_TARBALL_SHA256="b77d5c912602821e3ab9dba19ab97dcf3411229fa0dfd0ca8500f57c84ffa662"
+DEFAULT_ASSISTANT_TARBALL_SHA256="a664459be2e55a8ff7fda53d0df038752c57fa84f36ee319e7ebeece660e9670"
 # The FALLBACK's own digest. HR015 #583: there was only ever ONE baked pin, and
 # the retry re-pointed the URLs without re-pointing it, so the fallback tarball
 # was checked against the PRIMARY's digest, mismatched, and the install aborted
@@ -23366,10 +23396,22 @@ _install_enrichment_agent() {
     # value the shipped enricher uses today if the source is not readable,
     # because a tick that cannot form its query is worse than one that
     # guesses the status quo.
-    local enrich_ns
-    enrich_ns="$(grep -ohE 'https?://[a-z0-9./-]+/ontology#' \
-                     "${cm019_dir}/services/enrich/src/enricher.py" 2>/dev/null \
-                 | sort -u | head -1)"
+    #
+    # THREE OUTCOMES, KEPT APART. grep exits 0 (found), 1 (the file is readable
+    # and holds no namespace: a real answer, empty on purpose) and 2 (could not
+    # read). Folding 2 into 1 is "could not look" printed as "found nothing".
+    # An absent engine is its own state and is logged once, here, at install.
+    local enrich_ns="" _enricher="${cm019_dir}/services/enrich/src/enricher.py" _grep_rc=0
+    if [[ -r "$_enricher" ]]; then
+        enrich_ns="$(grep -ohE 'https?://[a-z0-9./-]+/ontology#' "$_enricher" 2>/dev/null \
+                     | sort -u | head -1)" || _grep_rc=$?
+        case "$_grep_rc" in
+            0|1) ;;   # 1: readable, no namespace in it. Empty on purpose.
+            *)   warn "could not read the enrichment namespace from the installed engine (grep exit ${_grep_rc}); the agent will report its readback as unreadable" ;;
+        esac
+    else
+        info "enrichment engine not present at install; namespace left default"
+    fi
     #
     # NO FALLBACK LITERAL. An earlier draft composed the current IRI from
     # parts so the ratchet would not see it. That is laundering: the string
@@ -23486,8 +23528,13 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
 
-if [[ ! -x "$CM019_PY" ]]; then
-    log "no preferences service at ${CM019_DIR}; nothing to enrich"
+# ENGINE NOT INSTALLED is a named state, not "nothing to enrich". A customer
+# with no engine has not had their preferences enriched, and "nothing to
+# enrich" would say they had. Exit 0 so launchd does not record a failure every
+# interval, and say why in the log. (CB137-ENRICH-CLI-FALSE-ABSENCE is the
+# separate defect where an UNREACHABLE store reads as empty.)
+if [[ ! -x "$CM019_PY" || ! -r "${CM019_DIR}/services/enrich/src/cli.py" ]]; then
+    log "engine not installed: no enrichment service at ${CM019_DIR}; nothing run"
     exit 0
 fi
 
@@ -24034,7 +24081,7 @@ OSTLER_KNOWLEDGE_COLLECTIONS="evernote_knowledge:searched apple_notes_knowledge:
 # The assistant tag the verdicts above were read at. MUST equal the default of
 # OSTLER_ASSISTANT_VERSION; see the note above for why that coupling is the
 # whole anti-rot mechanism.
-OSTLER_KNOWLEDGE_READER_VERSION="0.5.42"
+OSTLER_KNOWLEDGE_READER_VERSION="0.5.45"
 # 🔴 READINESS TESTS THE SURFACE THE NEXT STATEMENT ACTUALLY USES (#566).
 #
 # THIS LOOP USED TO READ:
@@ -24484,7 +24531,7 @@ if [[ -d "${SCRIPT_DIR}/contact_syncer" ]]; then
     # from its parent dir (_PARENT_DIR sys.path hack = PIPELINE_DIR
     # here), so it must land as a SIBLING of the three packages --
     # without it the pre-meeting brief raises ImportError.
-    [[ -f "${SCRIPT_DIR}/pwg_privacy.py" ]] && cp "${SCRIPT_DIR}/pwg_privacy.py" "$PIPELINE_DIR/"
+    [[ -f "${SCRIPT_DIR}/pwg_privacy.py" ]] && cp "${SCRIPT_DIR}/pwg_privacy.py" "${SCRIPT_DIR}/pwg_privacy_readers.py" "${SCRIPT_DIR}/privacy_scale.py" "${SCRIPT_DIR}/privacy_scale_canonical.tsv" "$PIPELINE_DIR/"
     [[ -f "${SCRIPT_DIR}/requirements.txt" ]] && cp "${SCRIPT_DIR}/requirements.txt" "$PIPELINE_DIR/"
     ok "$MSG_OK_IMPORT_PIPELINE_BUNDLED_WITH_INSTALLER"
     HAS_PIPELINE=true
@@ -25648,12 +25695,12 @@ done
 # The interest-profile compile (editor-frontpage tick) writes ~/.ostler/
 # preferences/interest_profile.json, which the digest and the pwg_preferences
 # tool read. It ran only hourly, so kick it here, plus the derive agent ("What
-# you like"). Bounded and skip-if-absent; the marker makes the derive kick count
+# you like"). Bounded and skip-if-absent; the marks make the derive kick count
 # once on a busy box (v1.0.120). Then the digest (context-refresh), and only
 # AFTER the compile finishes: nothing else orders them, and a digest run before
 # the profile exists shows no preferences until 13:00. Wait for the profile to
 # change (bounded; a failed compile still gets its digest at the bound).
-mkdir -p "${OSTLER_DIR}/state" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.after-import" 2>/dev/null || true
+mkdir -p "${OSTLER_DIR}/state" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.after-import" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.kick" 2>/dev/null || true
 _ks_bounded "gui/$(id -u)/com.ostler.derive-preferences"
 _efp_lbl="gui/$(id -u)/com.creativemachines.ostler.editor-frontpage"; _efp_prof="${OSTLER_INTEREST_PROFILE:-${OSTLER_DIR}/preferences/interest_profile.json}"; _efp_sum="$(cksum < "$_efp_prof" 2>/dev/null || true)"
 if launchctl print "$_efp_lbl" >/dev/null 2>&1; then
@@ -26017,7 +26064,7 @@ except Exception:
         # another data export into ~/Downloads, because that was the only
         # path in the product that reached enrichment at all.
         #
-        # OFF UNLESS EXPLICITLY ENABLED. Andy's decision, 2026-08-18.
+        # ON BY DEFAULT, OPT OUT AVAILABLE. owner ruling this session.
         #
         # This agent runs every 30 minutes, indefinitely, and each pass sends
         # preference subjects to third-party services (Wikidata, MusicBrainz,
@@ -26025,23 +26072,19 @@ except Exception:
         # directive is that the customer decides whether public-data
         # enrichment runs at all rather than discovering it later.
         #
-        # DEFAULTING TO OFF PRESERVES SHIPPED BEHAVIOUR RATHER THAN CHANGING
-        # IT, which is the part that is easy to get backwards. The call above
-        # was unreachable in every DMG to date: the function was defined 4,906
-        # lines BELOW this line, so bash had not created it yet and the
-        # install died here. No customer Mac has ever run this agent. Enabling
-        # it by default would therefore not be restoring an existing feature,
-        # it would be switching on a new unattended network behaviour in the
-        # launch cut.
+        # ON BY DEFAULT (owner ruling this session, superseding the earlier
+        # off-by-default ruling). The customer opts out at the install question
+        # (consent_enrichment, default yes) or later. Before this ruling the
+        # agent was installed on no customer Mac: the function was defined
+        # below this call and the install died here (#409). It is now a new
+        # unattended network behaviour in the launch cut, by design; the install
+        # screen says so.
+        #
         #
         # The one-shot enrichment pass earlier in this step is unaffected and
         # still runs, and the #410 provenance gate covers what it may send.
         # The customer-facing question that turns this on lives in #397.
-        if [[ "${OSTLER_ENRICH_AGENT_ENABLED:-0}" == "1" ]]; then
-            _install_enrichment_agent
-        else
-            info "Recurring enrichment agent not installed: public-data enrichment is off until you choose it."
-        fi
+        # The agent's install call is NOT in this block. See below the import gate.
 
         # ── Category coverage guard (CX: silent-blank Food / Music) ─────
         # Preferences landed, but the headline wiki pages (Food, Music,
@@ -26112,6 +26155,26 @@ elif [[ -n "${EXPORTS_DIR:-}" ]]; then
     info "$(printf "$MSG_INFO_YOUR_EXPORTS_ARE_SAFE_IMPORT_THEM" "${EXPORTS_DIR}")"
 fi
 unset _PREFS_DROPZONE _IMPORT_DIRS
+
+# ── Recurring enrichment agent: installed on the consent answer alone ────
+#
+# THIS USED TO SIT INSIDE TWO GATES, and both were wrong for a customer with no
+# exports at install. The agent call was inside `if [[ _PREFS_POINTS -gt 0 ]]`,
+# which sits inside `if [[ ${#_IMPORT_DIRS[@]} -gt 0 ]]`, so with no export
+# folder the whole block was skipped and the agent never installed. Most new
+# customers have no exports on day one, so default-on enrichment was off for
+# them, while the consent screen had just said yes.
+#
+# The consent answer is the only input that decides this: yes installs the
+# agent, no does not. Preference points and export folders do not. With zero
+# people the tick runs, finds nothing, and logs NOTHING TO ENRICH. It does not
+# fail. (tests/test_enrich_agent_installs_without_exports.sh and
+# tests/test_enrich_tick_empty_store_exits_clean.sh.)
+if [[ "${OSTLER_ENRICH_AGENT_ENABLED:-0}" == "1" ]]; then
+    _install_enrichment_agent
+else
+    info "Recurring enrichment agent not installed: public-data enrichment is off until you choose it."
+fi
 
 # Create a ostler-fda command for re-running FDA extraction
 # (e.g. after granting Full Disk Access post-install)
@@ -27988,7 +28051,7 @@ if [[ -z "${SERVICE_TOKEN}" ]]; then
     cannot_deliver 75 "CANNOT-RUN no service token (PWG_SERVICE_TOKEN or ${OSTLER_DIR}/secrets/service_token); the Hub would answer 401"
 fi
 RESPONSE=$(curl -sS -m 8 -f \
-    -H "Authorization: Bearer ${SERVICE_TOKEN}" \
+    -H "Authorization: Bearer ${SERVICE_TOKEN}" -H "X-Ostler-Destination: owner_own_brief" \
     "${HUB_HOST}/api/v1/meeting/upcoming?within_minutes=${WITHIN_MINUTES}" \
     2>>"${LOG_FILE}") || {
     cannot_deliver 75 "CANNOT-RUN hub fetch failed (${HUB_HOST}); no brief can be composed this tick"
@@ -30049,7 +30112,7 @@ if [[ -d "${SCRIPT_DIR}/assistant_api" && -f "${SCRIPT_DIR}/assistant_api/ical-s
     #     hygiene overlay silently degrades to raw source facts.
     _ICAL_SERVICES_ROOT="$(dirname "$ICAL_SERVER_DIR")"
     if [[ -f "${SCRIPT_DIR}/pwg_privacy.py" ]]; then
-        cp "${SCRIPT_DIR}/pwg_privacy.py" "${_ICAL_SERVICES_ROOT}/pwg_privacy.py"
+        cp "${SCRIPT_DIR}/pwg_privacy.py" "${SCRIPT_DIR}/pwg_privacy_readers.py" "${SCRIPT_DIR}/privacy_scale.py" "${SCRIPT_DIR}/privacy_scale_canonical.tsv" "${_ICAL_SERVICES_ROOT}/"
     else
         warn "pwg_privacy.py not bundled with the installer - ical-server will fail to start (re-cut the DMG from a synced vendor/cm041)"  # i18n-exempt: vendor-sync build defect, not a customer flow
     fi
@@ -42621,7 +42684,7 @@ fi
 # point install.sh has run to completion against a verified licence,
 # so this is the canonical "after licence verification succeeds"
 # mount point in the post-install lifecycle. Wire the customer's Hub
-# to 30 days of Ostler Pro for free per the G0 subscription_gate
+# to 3 months (6 founding) of Ostler Pro per the G0 subscription_gate
 # contract (PR #190) -- single source of truth for whether ongoing
 # intelligence runs.
 #
@@ -42671,7 +42734,7 @@ activate_first_month_free(
     datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
     licence_tier=_tier,
     licence_tier_state=_tier_state,
-    licence_expires_at=_lic_expiry,
+    licence_expires_at=_lic_expiry, included_plan=(os.environ.get('OSTLER_LICENCE_PLAN') or None),
 )
 " 2>&1; then
     ok "$MSG_OK_FIRST_MONTH_FREE_ACTIVATED"

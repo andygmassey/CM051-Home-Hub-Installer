@@ -4,8 +4,10 @@
 # The five BLOCKING Smart Preferences walk probes (v1.0.118), driven END TO END:
 # the real probe scripts, the real staging, the real box-side reader and the
 # real judge, against fake Qdrant / Oxigraph / Hub / gateway servers and a
-# stubbed `launchctl`, in a scratch HOME. OSTLER_BOX_HOST is unset (this
-# machine, the suite contract) and the real run_box_walk.sh is only ever run
+# stubbed `launchctl`, in a scratch HOME. The fake Hub refuses to serve its
+# synthetic L1/L2 derived item unless the request declares owner_own_brief.
+# OSTLER_BOX_HOST is unset (this machine, the suite contract) and the real
+# run_box_walk.sh is only ever run
 # with --read-only here, so nothing touches a real store or LaunchAgent.
 #
 # ENGINE STUBS, because a probe is believed only when it has gone red:
@@ -107,6 +109,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/collections/preferences": return self.send(200, {"result": {"config": {"params": {"vectors": {"size": 4}}}}})
         if u.path == "/api/v1/preferences/derived":
             if self.headers.get("Authorization") != "Bearer tok": return self.send(401, {})
+            if self.headers.get("X-Ostler-Destination") != "owner_own_brief":
+                return self.send(200, {"items": [], "degraded": True, "reason": "destination is unknown"})
             return self.send(200, derived_for(u.query))
         if u.path == "/query":
             q = urllib.parse.parse_qs(u.query)["query"][0]

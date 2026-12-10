@@ -222,7 +222,7 @@ PYTHON_BUNDLE_TARBALL  := $(BUILD_DIR)/python-bundle.tar.gz
 # DAEMON_VERSION + DAEMON_SHA256 and run `make download-daemon` to
 # verify the fetch + checksum still pass.
 # ---------------------------------------------------------------------------
-DAEMON_VERSION       ?= 0.5.42
+DAEMON_VERSION       ?= 0.5.45
 # SHA-256 of the published hub-v$(DAEMON_VERSION) tarball
 # (ostler-assistant-aarch64-apple-darwin-v$(DAEMON_VERSION).tar.gz). Verified
 # fail-closed in download-daemon: a mismatch deletes the file + aborts the cut,
@@ -316,7 +316,7 @@ DAEMON_VERSION       ?= 0.5.42
 # has been published at ostler-ai/ostler-assistant. Cutting v1.0.91 before
 # that second artefact exists will fail exactly as v1.0.81 did (see the
 # v1.0.81 note above) -- out of scope for this pin, flagged for whoever cuts.
-DAEMON_SHA256        ?= b77d5c912602821e3ab9dba19ab97dcf3411229fa0dfd0ca8500f57c84ffa662
+DAEMON_SHA256        ?= a664459be2e55a8ff7fda53d0df038752c57fa84f36ee319e7ebeece660e9670
 DAEMON_REPO          ?= ostler-ai/ostler-releases
 DAEMON_TARGET        ?= aarch64-apple-darwin
 DAEMON_TARBALL_NAME  := ostler-assistant-$(DAEMON_TARGET)-v$(DAEMON_VERSION).tar.gz
@@ -437,7 +437,7 @@ HUB_APP_TARBALL_CACHE := $(BUILD_DIR)/$(HUB_APP_TARBALL_NAME)
 # produced is byte-identical (sha256 2b65537ee0...) to the copy already
 # grepped and differentially proven inside the hub-v0.4.80 daemon tarball,
 # and both binaries carry the same *_FRONTEND_COMMIT marker.
-HUB_APP_SHA256       ?= 5b4fc2f255e1a29d30abe0cb9e7d87ad794fcc133a62460cd3647ffe324156ad
+HUB_APP_SHA256       ?= 4b5fc7435cb28888cd7499eafd8946a07eab2a2bafe2c949123a7a52def0f861
 
 # ---------------------------------------------------------------------------
 # SAFARI EXTENSION (CM020) -- the third artefact the cut cannot build itself.
@@ -1328,6 +1328,9 @@ stage-payload: download-python
 	[ -d "$$CM019_SRC" ] || MISSING="$$MISSING vendor/cm019_preferences"; \
 	[ -f "$$ASSISTANT_API_SRC/ical-server.py" ] || MISSING="$$MISSING vendor/cm041/assistant_api/ical-server.py"; \
 	[ -f "$$PWG_PRIVACY_SRC" ] || MISSING="$$MISSING vendor/cm041/pwg_privacy.py"; \
+	[ -f "$$SRC_ROOT/vendor/cm041/pwg_privacy_readers.py" ] || MISSING="$$MISSING vendor/cm041/pwg_privacy_readers.py"; \
+	[ -f "$$SRC_ROOT/vendor/cm041/privacy_scale.py" ] || MISSING="$$MISSING vendor/cm041/privacy_scale.py"; \
+	[ -f "$$SRC_ROOT/vendor/cm041/privacy_scale_canonical.tsv" ] || MISSING="$$MISSING vendor/cm041/privacy_scale_canonical.tsv"; \
 	[ -d "$$HYGIENE_SRC" ] || MISSING="$$MISSING vendor/cm041/ostler_hygiene"; \
 	[ -f "$$CONTEXT_REFRESH_SRC/INSTALL_SNIPPET.sh" ] || MISSING="$$MISSING context-refresh/INSTALL_SNIPPET.sh"; \
 	[ -f "$$UNINSTALL_SRC/stop_orphan_ticks.sh" ] || MISSING="$$MISSING uninstall/stop_orphan_ticks.sh"; \
@@ -1359,6 +1362,9 @@ stage-payload: download-python
 	cp -R "$$CM019_SRC" "$$PAYLOAD/services/cm019"; \
 	cp -R "$$ASSISTANT_API_SRC" "$$PAYLOAD/services/assistant_api"; \
 	cp "$$PWG_PRIVACY_SRC" "$$PAYLOAD/services/pwg_privacy.py"; \
+	cp "$$SRC_ROOT/vendor/cm041/pwg_privacy_readers.py" "$$PAYLOAD/services/pwg_privacy_readers.py"; \
+	cp "$$SRC_ROOT/vendor/cm041/privacy_scale.py" "$$PAYLOAD/services/privacy_scale.py"; \
+	cp "$$SRC_ROOT/vendor/cm041/privacy_scale_canonical.tsv" "$$PAYLOAD/services/privacy_scale_canonical.tsv"; \
 	cp -R "$$HYGIENE_SRC" "$$PAYLOAD/services/ostler_hygiene"; \
 	cp -R "$$CONTEXT_REFRESH_SRC" "$$PAYLOAD/services/context-refresh"; \
 	cp -R "$$UNINSTALL_SRC" "$$PAYLOAD/services/uninstall"; \
@@ -1366,7 +1372,7 @@ stage-payload: download-python
 	cp "$$CUT_BOM_SRC" "$$PAYLOAD/cut-bom.tsv"; \
 	cp "$$VENDOR_MANIFEST_SRC" "$$PAYLOAD/vendor-manifest.toml"; \
 	/usr/bin/xattr -cr "$$PAYLOAD" 2>/dev/null || true; \
-	for req in VERSION install.sh cut-bom.tsv vendor-manifest.toml assistant-agent/INSTALL_SNIPPET.sh assistant-agent/ostler-whatsapp-keepalive.sh assistant-agent/OstlerAssistant.app/Contents/MacOS/ostler-assistant services/doctor services/knowledge services/cm048 services/cm019/requirements.txt services/assistant_api/ical-server.py services/pwg_privacy.py services/ostler_hygiene services/context-refresh/INSTALL_SNIPPET.sh services/care/write_agents_md.sh services/care/AGENTS_CARE.md.tmpl services/care/helplines.tsv services/uninstall/stop_orphan_ticks.sh; do \
+	for req in VERSION install.sh cut-bom.tsv vendor-manifest.toml assistant-agent/INSTALL_SNIPPET.sh assistant-agent/ostler-whatsapp-keepalive.sh assistant-agent/OstlerAssistant.app/Contents/MacOS/ostler-assistant services/doctor services/knowledge services/cm048 services/cm019/requirements.txt services/assistant_api/ical-server.py services/pwg_privacy.py services/pwg_privacy_readers.py services/privacy_scale.py services/privacy_scale_canonical.tsv services/ostler_hygiene services/context-refresh/INSTALL_SNIPPET.sh services/care/write_agents_md.sh services/care/AGENTS_CARE.md.tmpl services/care/helplines.tsv services/uninstall/stop_orphan_ticks.sh; do \
 	    if [ ! -e "$$PAYLOAD/$$req" ]; then \
 	        echo "ERROR: payload assembly incomplete -- missing $$req after copy." >&2; \
 	        exit 1; \

@@ -29,6 +29,7 @@
 #   7  the ingest slot is never bypassed: ceiling reached + slot busy = yielded,
 #      runner not invoked, the after-import marker kept.
 #   8  the after-import marker forces one pass and is consumed.
+#   8b an empty pass never becomes last_completed_at, on upgrade or a live tick.
 #   9  no venv writes cannot_start; a runner that leaves no record is recorded
 #      as not_written with its rc.
 #  10  CONTRACT, both readers: the record the wrapper writes is read by the REAL
@@ -117,10 +118,11 @@ echo "runner bg=${TP_BACKGROUND:-0} args=$*" >> "${OSTLER_DIR}/runs.log"
 exec /usr/bin/env python3 -c '
 import json, os, time
 p = os.path.join(os.environ["OSTLER_DIR"], "state", "derived-preferences.json")
+empty = os.environ.get("RUNNER_MODE") == "empty"
 rec = {"schema": 1, "last_run_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-       "derived_graph": "https://schema.ostler.ai/derived/graph/preferences", "outcome": "written",
-       "readers_total": 3, "readers_failed": 0, "nodes_derived": 5, "graph_node_count": 5,
-       "derivation_version": "synthetic", "reason": ""}
+       "derived_graph": "https://schema.ostler.ai/derived/graph/preferences", "outcome": "empty" if empty else "written",
+       "readers_total": 3, "readers_failed": 0, "nodes_derived": 0 if empty else 5,
+       "graph_node_count": 0 if empty else 5, "derivation_version": "synthetic", "reason": ""}
 open(p, "w").write(json.dumps(rec, indent=2, sort_keys=True) + "\n")
 '
 EOF
@@ -243,6 +245,26 @@ tick
 [ ! -f "${O}/state/derive-preferences.after-import" ] && ok "marker consumed" || bad "marker still present"
 tick
 [ "$(runs)" = "1" ] && [ "$(field outcome)" = "deferred" ] && ok "next tick defers again (once, not always)" || bad "runs $(runs) outcome '$(field outcome)'"
+
+echo "8b: an empty pass is not adopted as last_completed_at"
+new_box b8b-upgrade
+mkdir -p "${O}/state"
+printf '{\n  "last_run_at": "2026-01-01T00:00:00Z",\n  "outcome": "empty",\n  "graph_node_count": 0\n}\n' > "${O}/state/derived-preferences.json"
+tick
+[ "$(field outcome)" = "deferred" ] && [ "$(field last_run_at)" = "2026-01-01T00:00:00Z" ] \
+    && [ -z "$(field last_completed_at)" ] && ok "upgrade adoption keeps empty's run time but no completion time" \
+    || bad "upgrade empty adoption: outcome='$(field outcome)' last_run_at='$(field last_run_at)' last_completed_at='$(field last_completed_at)'"
+new_box b8b-live
+echo "0.10" > "${H}/load"
+tick RUNNER_MODE=empty
+[ "$(field outcome)" = "empty" ] && ok "control: the real wrapper ran an empty pass" || bad "empty pass control: outcome='$(field outcome)'"
+grep -qE '^last_completed_epoch=[1-9][0-9]*$' "${O}/state/derive-preferences-tick.state" \
+    && ok "empty still updates the existing defer-ceiling schedule state" || bad "empty pass changed the defer-ceiling schedule state"
+echo "40.00" > "${H}/load"
+tick
+[ "$(field outcome)" = "deferred" ] && [ -n "$(field last_run_at)" ] && [ -z "$(field last_completed_at)" ] \
+    && ok "a deferral after an empty pass carries no completion time" \
+    || bad "live empty adoption: outcome='$(field outcome)' last_run_at='$(field last_run_at)' last_completed_at='$(field last_completed_at)'"
 
 echo "9: no venv, and a runner that leaves no record"
 new_box b9

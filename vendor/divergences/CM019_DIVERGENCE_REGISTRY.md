@@ -328,3 +328,21 @@ Tree `cm019_preferences`. Pin HELD at 5622a763; grafted ahead of the upstream me
 
 Tree `cm019_preferences`. Pin HELD at 5622a763; grafted ahead of the upstream merge. Five `or`-default sites in ingest pipeline.py, parsers/email.py and parsers/apple.py now use an explicit None check; changed lines equal upstream's. Detail and proof in `cm019_preferences_usage_journal.UNRECORDED.md`, same date.
 - Retire: re-pin past the upstream merge commit.
+
+## 2026-11-17: Whoop writes the health floor (personal-world-graph #539, e9f28b2; CB134-CM019-HEALTH)
+
+Tree `cm019_preferences`. Pin HELD; grafted ahead of the upstream merge (Archie ruling 2026-11-17).
+- `services/ingest/src/parsers/whoop.py`: BYTE-IDENTICAL to personal-world-graph e9f28b2. Whoop health data (GDPR Art 9) is clamped to `HEALTH_LEVEL` (numeric 0, L0Personal) whatever the caller passes, and stamped canonical `privacy_level` "L3" with the scale stamp. It defaulted to 2 (L2Trusted), which `privacy_gate.py` lets out on online look-ups.
+- `services/ingest/src/parsers/base.py`: the upstream hunks whoop.py needs, applied verbatim (every added line occurs verbatim in upstream e9f28b2 base.py): the services/common import shim for the canonical helper, the privacy-tagging block (`SENSITIVE_LEVEL`, `FINANCIAL_LEVEL`, `MOST_PRIVATE_LEVEL`, `HEALTH_LEVEL`, `NOTES_LEVEL`, `CANONICAL_FLOOR_LEVEL`, `stricter_level`), the `privacy_level` field, and the payload / turtle stamp.
+- `services/common/pwg_privacy.py`, `privacy_scale.py`, `privacy_scale_canonical.tsv` + `pwg_privacy.PIN`: BYTE-IDENTICAL to CM041 #296 6c5f709 (and to personal-world-graph e9f28b2). The scale stamp key is the table's field, `privacyScale` (Archie 2026-11-17). NOTE: CM051 `vendor/cm041/pwg_privacy.py` on origin/main is a DIFFERENT, older copy; one doctrine needs one byte-identical helper.
+- NOT carried here: the #539 apple.py health / notes changes (vendored apple.py already writes 0 at the four sites, without the L3 stamp or the notes ruling).
+- Retire: re-pin past the #539 merge commit.
+- Follow-up (PWG #539 head 34c61e4): base.py takes `CANONICAL_FLOOR_LEVEL` from the shared table (`privacy_scale.DEFAULT_LEVEL`) instead of the literal "L3", so it imports `privacy_scale` directly. The two lines are verbatim from upstream 34c61e4. `privacy_scale.py`, `privacy_scale_canonical.tsv` and `pwg_privacy.py` must all be present; a staged-layout import test (arm 5 of tests/test_vendored_whoop_health_floor.py) proves each is needed.
+
+## 2026-11-18: per-client look-up counts in the enrich batch log (CM051 walk134 enrich-counts; probe enrichment_reaches_clients)
+
+Tree `cm019_preferences`. CM051-only; NOT in personal-world-graph. Pin unchanged.
+- `services/enrich/src/enricher.py`: `LOOKUP_CLIENT_GROUPS`, `lookup_group()`, `_count_lookup()`; one count at the dispatch point of `enrich_preference` (after every gate, so a refused item is never counted); `enrich_batch`'s finally-block prints ONE extra line per batch, `enrichment looked up per client: music=N books=N films=N podcasts=N places=N food=N interests=N` (this batch's deltas). Counts only: no subject, name or id.
+- Why: the walk probe had nothing per client to read and was CANNOT-RUN. Emitter and judge share a test: tests/test_vendored_enrich_batch_client_counts.py (red on the old enricher, green here).
+- Retire: port the same hunk upstream, then re-pin past it.
+

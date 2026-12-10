@@ -89,8 +89,17 @@ class _Store:
     def __init__(self) -> None:
         self.queries: list[str] = []
 
+    # Two-phase reads (2026-11-19): levels are served by the scoped query from
+    # each fixture meeting's own tag.
+    _LEVELS = {"urn:ostler:meeting:b1": "L1", "urn:ostler:meeting:a1": "L1"}
+
     def __call__(self, query: str, *a, **k):
         self.queries.append(query)
+        if "VALUES ?m {" in query:
+            return [{"m": m, "lvl": lvl} for m, lvl in self._LEVELS.items()
+                    if f"<{m}>" in query]
+        if "VALUES ?person {" in query:
+            return []
         if "SELECT ?person ?name" in query:
             # Slug-resolution candidate scan: both people, one slug.
             return [{"person": PERSON_A, "name": NAME_A},
@@ -117,7 +126,8 @@ class PersonTimelineByUri(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_by_uri_returns_the_named_person_not_the_slug_winner(self):
-        body, status = server.person_timeline_by_uri(PERSON_B)
+        # L1 meetings: the owner's own channel view (cloud would withhold L1).
+        body, status = server.person_timeline_by_uri(PERSON_B, destination="owner_own_brief")
         self.assertEqual(status, 200, body)
         self.assertEqual(body["person"]["person_uri"], PERSON_B)
         summaries = [e.get("summary") for e in body["events"]]

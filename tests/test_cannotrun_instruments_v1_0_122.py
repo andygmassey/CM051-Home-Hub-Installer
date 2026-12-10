@@ -271,6 +271,13 @@ class DeriveAfterKickWalk126(unittest.TestCase):
         self.assertTrue(ran)
         self.assertEqual(kicks, 0)
 
+    def test_an_old_empty_runner_status_without_tick_ts_does_not_end_the_wait(self):
+        old_empty = {"outcome": "empty", "last_run_at": "2026-11-06T04:31:00Z"}
+        (ran, st), kicks, _ = self._drive([old_empty, old_empty,
+                                           {"outcome": "written", "ts": "2026-11-06T05:10:00Z"}])
+        self.assertTrue(ran)
+        self.assertEqual(kicks, 0)
+
     def test_a_fresh_deferral_is_kicked_again(self):
         (ran, st), kicks, _ = self._drive([{"outcome": "deferred", "ts": "2026-11-06T05:01:00Z"},
                                            {"outcome": "written", "ts": "2026-11-06T05:10:00Z"}])
