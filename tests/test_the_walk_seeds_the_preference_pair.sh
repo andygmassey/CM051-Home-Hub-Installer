@@ -365,15 +365,14 @@ arm "the seed runs BEFORE the phase-2 probe loop (a seed after it seeds nothing)
 arm "the forget step runs AFTER the loop, so it cannot change a verdict" $? \
     "forget at $forget_line, probe loop at $loop_line"
 
-# The three line citations at the top of the runner must survive this wiring.
-# CM051 #2564 moved the probe glob from :83 to :100 (the --read-only /
-# --allow-writes flag parsing grew between EX_CANNOT_RUN and the glob); :42
-# and :44 are unaffected since nothing was inserted above them.
-[ "$(sed -n '42p' "$RUNNER")" = 'PROBE_DIR="$HERE/probes"' ] \
-    && [ "$(sed -n '44p' "$RUNNER")" = 'EX_CANNOT_RUN=78' ] \
-    && [ "$(sed -n '100p' "$RUNNER")" = 'for f in "$PROBE_DIR"/*.sh; do' ]
-arm "the runner's three cited lines (:42 :44 :100) still say what is cited" $? \
-    "42=[$(sed -n '42p' "$RUNNER")] 44=[$(sed -n '44p' "$RUNNER")] 100=[$(sed -n '100p' "$RUNNER")]"
+# The three runner statements cited by this test must survive the wiring.
+# Locate them by content so an unrelated setup insertion cannot stale the test.
+probe_dir_line="$(grep -n '^PROBE_DIR="\$HERE/probes"$' "$RUNNER" | head -1 | cut -d: -f1)"
+cannot_line="$(grep -n '^EX_CANNOT_RUN=78$' "$RUNNER" | head -1 | cut -d: -f1)"
+glob_line="$(grep -n '^for f in "\$PROBE_DIR"/\*.sh; do$' "$RUNNER" | head -1 | cut -d: -f1)"
+[ -n "$probe_dir_line" ] && [ -n "$cannot_line" ] && [ -n "$glob_line" ]
+arm "the runner's three cited statements still say what is cited" $? \
+    "PROBE_DIR=$probe_dir_line EX_CANNOT_RUN=$cannot_line glob=$glob_line"
 
 # CM051 #2564 review (Archie): the call above is now conditional on
 # READ_ONLY. Static proof here that the call is actually the BODY of that

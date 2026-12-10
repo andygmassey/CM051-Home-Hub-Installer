@@ -24,7 +24,9 @@ F
 chmod +x "$W/bin/ssh" "$W/bin/hdiutil"
 count() { find "$W/tmp" -maxdepth 1 -name 'ostler-dmg.*' | wc -l | tr -d ' '; }
 run() { # $1 subject, $2 attach mode
-  FAKE_ATTACH="$2" TMPDIR="$W/tmp" PATH="$W/bin:$PATH" bash "$1" --host walker@box --expect-name Foo --from-dmg "$W/x.dmg" 2>&1
+  FAKE_ATTACH="$2" TMPDIR="$W/tmp" PATH="$W/bin:$PATH" \
+    OSTLER_SEED_DIR="$HERE/../scripts/box_walk_probes/fixtures/seed_oracle/payload" \
+    bash "$1" --host walker@box --expect-name Foo --from-dmg "$W/x.dmg" 2>&1
 }
 fail=0
 b=$(count); out="$(run "$SUBJ" fail)"; a=$(count)
@@ -32,9 +34,15 @@ if grep -q 'Resource busy' <<< "$out"; then echo "  ok    failed attach prints h
 if [ "$b" = "$a" ]; then echo "  ok    failed attach: ostler-dmg.* count $b -> $a"; else echo "  FAIL  failed attach leaked: $b -> $a"; fail=1; fi
 b=$(count); run "$SUBJ" ok >/dev/null; a=$(count)
 if [ "$b" = "$a" ]; then echo "  ok    attach ok then die: ostler-dmg.* count $b -> $a"; else echo "  FAIL  attach-then-die leaked: $b -> $a"; fail=1; fi
-# control: no EXIT trap must leak
-sed 's/^trap _ttywalk_on_exit EXIT$/:/' "$SUBJ" > "$W/nocleanup.sh"
-cp -R "$(dirname "$SUBJ")"/lib_*.sh "$W/" 2>/dev/null
-b=$(count); run "$W/nocleanup.sh" fail >/dev/null 2>&1; a=$(count)
+# control: no EXIT trap must leak. Preserve the repository layout so the new
+# pinned-seed verification runs before the mount instead of failing on a missing
+# setup script; only the EXIT trap differs from the real subject.
+CONTROL_ROOT="$W/control"
+mkdir -p "$CONTROL_ROOT/scripts/box_walk_probes/fixtures/seed_oracle"
+sed 's/^trap _ttywalk_on_exit EXIT$/:/' "$SUBJ" > "$CONTROL_ROOT/scripts/ttywalk.sh"
+cp -R "$(dirname "$SUBJ")"/lib_*.sh "$CONTROL_ROOT/scripts/" 2>/dev/null
+cp "$HERE/../scripts/box_walk_probes/seed_oracle_setup.py" "$CONTROL_ROOT/scripts/box_walk_probes/"
+cp "$HERE/../scripts/box_walk_probes/fixtures/seed_oracle/manifest.json" "$CONTROL_ROOT/scripts/box_walk_probes/fixtures/seed_oracle/"
+b=$(count); run "$CONTROL_ROOT/scripts/ttywalk.sh" fail >/dev/null 2>&1; a=$(count)
 if [ "$a" -gt "$b" ]; then echo "  ok    control: with the EXIT trap removed the dir leaks ($b -> $a), so the count can fail"; else echo "  FAIL  control did not leak ($b -> $a): the count proves nothing"; fail=1; fi
 exit "$fail"

@@ -60,9 +60,13 @@ done
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
 # ---- hermetic suite: the real runner, the real lib, fixture probes --------
-mkdir -p "$WORK/probes" "$WORK/lib"
+mkdir -p "$WORK/probes" "$WORK/lib" "$WORK/fixtures"
 cp "$RUNNER" "$WORK/run_box_walk.sh"
 cp "$LIB"/*.sh "$WORK/lib/"
+cp "$REPO_ROOT/scripts/box_walk_probes/seed_oracle_setup.py" "$WORK/seed_oracle_setup.py"
+cp -R "$REPO_ROOT/scripts/box_walk_probes/fixtures/seed_oracle" "$WORK/fixtures/seed_oracle"
+export OSTLER_SEED_DIR="$REPO_ROOT/scripts/box_walk_probes/fixtures/seed_oracle/payload"
+export OSTLER_SEED_ORACLE_SCRATCH="$WORK/scratch"
 
 # The distinctive reason carries a home-directory path, because the real ones
 # do: that is the whole reason the reasons cannot be published. It is the token

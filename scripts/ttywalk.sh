@@ -192,6 +192,21 @@ if [[ "$WIPE_STORES" -eq 1 ]]; then
     say "--wipe-stores is retired: --reset now deletes the VM with its data disk, which removes every store. Treating it as --reset."
 fi
 
+# Verify and stage the synthetic oracle before the first ssh, reset or payload write.
+if [[ "$REPORT_ONLY" -eq 0 ]]; then
+    _seed_scratch="${OSTLER_SEED_ORACLE_SCRATCH:-$HOME/Developer/orm/scratch/ostler-walk-setup}"
+    if [[ -n "${OSTLER_SEED_DIR:-}" ]]; then
+        python3 "$REPO_ROOT/scripts/box_walk_probes/seed_oracle_setup.py" verify \
+            --source "$OSTLER_SEED_DIR" >/dev/null || die "the declared OSTLER_SEED_DIR failed pinned-hash verification"
+    else
+        OSTLER_SEED_DIR="$(python3 "$REPO_ROOT/scripts/box_walk_probes/seed_oracle_setup.py" stage \
+            --destination "$_seed_scratch/seed-oracle" --scratch-root "$_seed_scratch")" \
+            || die "the pinned walk seed oracle could not be staged"
+    fi
+    export OSTLER_SEED_DIR
+    unset _seed_scratch
+fi
+
 SSH=(ssh -o ConnectTimeout=10 -o BatchMode=yes "$HOST")
 
 # ONE exit trap, armed once. It used to be set inside the --from-dmg block, so
