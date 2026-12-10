@@ -271,7 +271,20 @@ def ollama_generate(prompt: str, *, timeout: float = 120.0) -> str:
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read()).get("response", "")
+            data = json.loads(resp.read())
+        try:
+            from _vendor.ostler_usage_journal.usage_journal import record_usage, tokens_from_ollama
+            prompt, completion = tokens_from_ollama(data if isinstance(data, dict) else {})
+            record_usage(
+                model=model,
+                input_tokens=prompt,
+                output_tokens=completion,
+                purpose="enriching",
+                session_id=f"cm041-browse-{os.getpid()}",
+            )
+        except Exception:
+            pass
+        return data.get("response", "")
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             print(f"[browsing-enrich] ERROR summary model {model!r} is not installed "
