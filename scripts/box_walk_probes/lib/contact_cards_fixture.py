@@ -33,12 +33,13 @@ THE CAST (reserved: registry cast tokens, example.com, Ofcom drama range):
   8    a NAMELESS card on +447700900107, and the same number arriving as a bare
        handle through ingest. Exactly one Person must hold it afterwards.
 
-SAFETY. seed runs only when the graph holds no icloud_contact_uid outside this
-cast (a box with real contacts is measured as it is). forget touches only nodes
-holding a cast uid, a cast phone or a cast email, plus the merge tombstones that
-point at them.
+SAFETY. The full cast runs only when the graph holds no icloud_contact_uid
+outside this cast. A box with real contacts receives only reserved cards 9 and
+10, the two controls people_stores_reconcile requires. forget touches only
+nodes holding a cast uid, a cast phone or a cast email, plus the merge
+tombstones that point at them.
 
-State words, last line: seeded | skipped-real-contacts | failed-<reason>.
+State words, last line: seeded | seeded-lookalikes | failed-<reason>.
 forget: removed | nothing-to-remove | failed-<reason>.
 """
 import json
@@ -72,6 +73,8 @@ CARDS = [
     #    shipped writer does with them is REPORTED, never bent into a pass.
     (10, "Sam", "Okafor", [], ["info@example.com"], ""),
 ]
+
+LOOKALIKE_CARDS = [c for c in CARDS if c[0] in (9, 10)]
 
 
 def card_uid(n):
@@ -200,6 +203,14 @@ def live_cast_persons_q():
             "  FILTER NOT EXISTS { ?node pwg:mergedInto ?x } VALUES ?v { %s } }" % (PWG, vals))
 
 
+def _has_point(syncer, uri):
+    from qdrant_client.models import FieldCondition, Filter, MatchValue
+    pts, _ = syncer.qdrant.scroll(
+        collection_name=syncer.cfg.QDRANT_COLLECTION, limit=1, with_payload=False,
+        scroll_filter=Filter(must=[FieldCondition(key="person_uri", match=MatchValue(value=uri))]))
+    return bool(pts)
+
+
 def verify(syncer):
     """What the shipped paths left, read back, fixture-scoped.
 
@@ -211,21 +222,28 @@ def verify(syncer):
     stale_vectors         Qdrant points still keyed on a merged-away cast node. Must be 0
                           (they would make the vector count exceed the graph's).
     """
-    from qdrant_client.models import FieldCondition, Filter, MatchValue
-    def has_point(u):
-        pts, _ = syncer.qdrant.scroll(
-            collection_name=syncer.cfg.QDRANT_COLLECTION, limit=1, with_payload=False,
-            scroll_filter=Filter(must=[FieldCondition(key="person_uri", match=MatchValue(value=u))]))
-        return bool(pts)
-
     persons = _bindings(syncer, live_cast_persons_q())
-    missing = sum(1 for u in persons if not has_point(u))
-    stale = sum(1 for u in _bindings(syncer, merged_away_q()) if has_point(u))
+    missing = sum(1 for u in persons if not _has_point(syncer, u))
+    stale = sum(1 for u in _bindings(syncer, merged_away_q()) if _has_point(syncer, u))
     return {"cast_persons": len(persons), "cast_without_vector": missing,
             "stale_vectors": stale,
             "nameless_holders": _scalar(syncer, holders_q(NAMELESS_PHONE)),
             "handle_ingested": _scalar(syncer, handle_ingested_q()),
             "shared_holders": _scalar(syncer, holders_q(HOUSEHOLD_PHONE))}
+
+
+def verify_lookalikes(syncer):
+    vals = " ".join(_lit(card_uid(c[0])) for c in LOOKALIKE_CARDS)
+    query = ("PREFIX pwg: <%s> SELECT DISTINCT ?node WHERE { ?node a pwg:Person ; "
+             "pwg:hasIdentifier ?i . ?i pwg:identifierValue ?v . "
+             "FILTER NOT EXISTS { ?node pwg:mergedInto ?x } VALUES ?v { %s } }" % (PWG, vals))
+    persons = _bindings(syncer, query)
+    missing = sum(1 for u in persons if not _has_point(syncer, u))
+    if len(persons) != len(LOOKALIKE_CARDS):
+        return "failed-lookalike-persons-%d-of-%d" % (len(persons), len(LOOKALIKE_CARDS))
+    if missing:
+        return "failed-lookalike-no-vector-%d" % missing
+    return "seeded-lookalikes"
 
 
 def verdict(v):
@@ -253,33 +271,38 @@ def main(argv=None):
     """Box side, run from ~/.ostler/import-pipeline with its venv python.
 
     stage <dir>  write cards.vcf and imessage_conversations.json into <dir>
+    stage-lookalikes <dir>  write only reserved cards 9 and 10
     forget       delete the cast (needs the pipeline venv: contact_syncer)
     guard        print the count of real (non-cast) Contacts cards
     verify       read back what the shipped paths left; last line is the state word
+    verify-lookalikes  require exactly cards 9 and 10, each with a vector
     """
     argv = list(sys.argv[1:] if argv is None else argv)
     cmd = argv[0] if argv else ""
-    if cmd == "stage" and len(argv) == 2:
+    if cmd in ("stage", "stage-lookalikes") and len(argv) == 2:
         os.makedirs(argv[1], exist_ok=True)
         with open(os.path.join(argv[1], "cards.vcf"), "w") as fh:
-            fh.write(cards_vcf())
-        with open(os.path.join(argv[1], "imessage_conversations.json"), "w") as fh:
-            fh.write(conversations_json())
-        print("staged")
+            fh.write(cards_vcf(LOOKALIKE_CARDS if cmd == "stage-lookalikes" else CARDS))
+        if cmd == "stage":
+            with open(os.path.join(argv[1], "imessage_conversations.json"), "w") as fh:
+                fh.write(conversations_json())
+        print("staged" if cmd == "stage" else "staged-lookalikes")
         return 0
-    if cmd in ("forget", "guard", "verify"):
+    if cmd in ("forget", "guard", "verify", "verify-lookalikes"):
         from contact_syncer.syncer import ContactSyncer
         s = ContactSyncer()
         if cmd == "forget":
             print(forget(s))
         elif cmd == "guard":
             print(real_contacts_present(s))
+        elif cmd == "verify-lookalikes":
+            print(verify_lookalikes(s))
         else:
             v = verify(s)
             print(json.dumps(v, sort_keys=True))
             print(verdict(v))
         return 0
-    print("usage: contact_cards_fixture.py stage <dir>|forget|guard|verify", file=sys.stderr)
+    print("usage: contact_cards_fixture.py stage <dir>|stage-lookalikes <dir>|forget|guard|verify|verify-lookalikes", file=sys.stderr)
     return 2
 
 
