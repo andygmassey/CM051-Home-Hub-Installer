@@ -289,17 +289,18 @@ if [ "$READ_ONLY" -eq 0 ] && [ "$ALLOW_WRITES" -ne 1 ]; then
     fi
 fi
 
-# WRITE MODE FOR hub_screens_render_for_a_customer IS THE RUNNER'S DECISION.
-# Nothing exported OSTLER_SCREENS_ALLOW_WRITE, so the probe's chat person-link
-# check (which needs write mode to seed its own person) was NOT MEASURED unless
-# the operator happened to export it. A run that may write hands it 1; a
-# read-only run hands 0 and never trusts an inherited 1.
+# WRITE MODE IS THE RUNNER'S DECISION, NOT THE OPERATOR'S SHELL.
+# Both hub_screens_render_for_a_customer and no_l3_in_tool_results have measured
+# synthetic writers with teardown. A full run may use them; a read-only run hands
+# both 0 and never trusts an inherited 1.
 if [ "$READ_ONLY" -eq 0 ]; then
     OSTLER_SCREENS_ALLOW_WRITE=1
+    OSTLER_NO_L3_ALLOW_WRITE=1
 else
     OSTLER_SCREENS_ALLOW_WRITE=0
+    OSTLER_NO_L3_ALLOW_WRITE=0
 fi
-export OSTLER_SCREENS_ALLOW_WRITE
+export OSTLER_SCREENS_ALLOW_WRITE OSTLER_NO_L3_ALLOW_WRITE
 
 # THE ICAL PIN. no_l3_in_tool_results needs EXPECTED_ICAL_SHA256 from the cut.
 # Derived from cut/<OSTLER_CUT_VERSION> here, so every entry point (post_walk_qa.sh,
@@ -689,12 +690,13 @@ fi
 # (DMG #23); sourced here, called late, right before that probe.
 . "$HERE/lib/real_person_choose.sh"
 if [ "$READ_ONLY" -eq 0 ]; then
-printf -- '--- WAIT CHANGE vs before: the wiki-summaries recompile is kickstarted HERE with no wait; it is waited for ONCE, before usage_journal_producers, with the same predicate and a budget of %ss (was: a blocking wait of %ss here, plus a second wait of %ss when the first ended cannot-run) ---\n' \
+printf -- '--- WAIT CHANGE vs before: the wiki-summaries recompile is kickstarted HERE with no wait; it is waited for ONCE, before the first of data_conservation or usage_journal_producers, with the same predicate and a budget of %ss (was: a blocking wait of %ss here, plus a second wait of %ss when the first ended cannot-run) ---\n' \
     "${OSTLER_WIKI_WAIT_SECOND_BUDGET_S:-2700}" "${OSTLER_WIKI_WAIT_BUDGET_S:-900}" "${OSTLER_WIKI_WAIT_SECOND_BUDGET_S:-2700}"
 OSTLER_WIKI_WAIT_MODE=kick wiki_summaries_wait || true
 else
     printf '  SKIPPED (read-only): wiki recompile LaunchAgent not kickstarted.\n\n'
 fi
+_WIKI_WAIT_DONE=0
 
 # ── AND WAIT FOR THE GRAPH TO SETTLE, for the two probes that read counts ──
 #
@@ -897,35 +899,25 @@ for p in $PROBES; do
     # is never printed (real_person_choose.sh logs sha256(name)[:8] and depth).
     case "$b" in hub_screens_render_for_a_customer*) real_person_choose ;; esac
 
-    # ── THE WIKI PRODUCER GETS A SECOND WAIT, RIGHT BEFORE THE PROBE THAT NEEDS IT ──
-    #
-    # usage_journal_producers requires cm044_wiki_compiler to have written, and
-    # the only writer is the summary backfill, which queues for the shared
-    # Ollama slot behind whatever job won it at install. v1.0.89 run 3
-    # (2026-09-10, a cold install): the email conversation feed took the slot at
-    # 18:10Z and held it past 19:00Z; the wait at the top of this file watched
-    # "slot held; matching processes: 1" and expired at 900 s; the probe then
-    # read 0 rows and called it FAIL. A precondition the walk SAW unmet is not a
-    # measurement of the producer. So, when the first wait ended cannot-run (it
-    # did not converge in time), wait once more here, after the other probes
-    # have spent their time, with a budget sized to outlast a feed batch (run 1
-    # measured about 47 min from install). The wait's final state is handed to
-    # the probe, which refuses rather than fails if the producer still has not
-    # run. "finding" (the backfill ran and wrote nothing) is NOT retried: that
-    # is the defect the probe exists to catch.
-    if [ "$b" = "usage_journal_producers" ]; then
-        # CM051 #2564: this is a second kickstart of the same LaunchAgent the
-        # top-of-file wait gates on READ_ONLY -- it must obey the same gate,
-        # or `--only usage_journal_producers` alone would still kickstart a
-        # write the top-level skip just refused.
-        if [ "$READ_ONLY" -eq 0 ]; then
-            printf '\n  wiki summaries: the one wait for the recompile kicked off earlier in this walk, before the only probe that needs it, budget %ss\n' \
-                "${OSTLER_WIKI_WAIT_SECOND_BUDGET_S:-2700}"
-            OSTLER_WIKI_WAIT_MODE=wait OSTLER_WIKI_WAIT_BUDGET_S="${OSTLER_WIKI_WAIT_SECOND_BUDGET_S:-2700}" wiki_summaries_wait || true
-        fi
-        export OSTLER_WIKI_WAIT_STATE="${WIKI_WAIT_STATE:-unrun}"
-        export OSTLER_WIKI_WAIT_DETAIL="${WIKI_WAIT_DETAIL:-}"
-    fi
+    # ── WAIT ONCE, BEFORE THE FIRST CONSUMER OF THE COMPILE ──
+    # data_conservation reads the product-written people and preference counts;
+    # usage_journal_producers reads the compiler's measured model calls. Both
+    # need the full compile kicked above to have finished. Waiting only for the
+    # later usage probe let conservation read stale counts and wait another 900s
+    # for a convergence that could not arrive. The first consumer now performs
+    # the one bounded wait and the later one reuses its state. No second compile.
+    case "$b" in
+        data_conservation|usage_journal_producers)
+            if [ "$READ_ONLY" -eq 0 ] && [ "$_WIKI_WAIT_DONE" -eq 0 ]; then
+                printf '\n  wiki summaries: the one wait for the recompile kicked off earlier in this walk, before %s, budget %ss\n' \
+                    "$b" "${OSTLER_WIKI_WAIT_SECOND_BUDGET_S:-2700}"
+                OSTLER_WIKI_WAIT_MODE=wait OSTLER_WIKI_WAIT_BUDGET_S="${OSTLER_WIKI_WAIT_SECOND_BUDGET_S:-2700}" wiki_summaries_wait || true
+                _WIKI_WAIT_DONE=1
+            fi
+            export OSTLER_WIKI_WAIT_STATE="${WIKI_WAIT_STATE:-unrun}"
+            export OSTLER_WIKI_WAIT_DETAIL="${WIKI_WAIT_DETAIL:-}"
+            ;;
+    esac
 
     # PASS ONLY ON "stable". Every other value, including unrun, means the
     # graph was not measured to have stopped moving.
