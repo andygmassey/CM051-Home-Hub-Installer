@@ -172,7 +172,8 @@ class TimelineOutboundL3(unittest.TestCase):
         rows = [dict(base, summary="L1 no attendees", mlevels="L1"),
                 dict(base, summary="untagged no attendees", mlevels=""),
                 dict(base, summary="L3 no attendees", mlevels="L3")]
-        with patch.object(server, "_sparql_select", return_value=rows):
+        page = [{"m": "urn:synth:meeting:no-attendees", "date": _DAY}]
+        with patch.object(server, "_sparql_select", side_effect=[page, [], rows]):
             got, _ = server._timeline_from_graph(outbound=True,
                                                  destination=OUTBOUND_DESTINATION)
         self.assertEqual([r["summary"] for r in got], ["L1 no attendees"])
@@ -304,9 +305,15 @@ class TimelineMeetingPage(unittest.TestCase):
 
     def test_page_is_limited_before_attendee_and_privacy_aggregation(self):
         queries = []
+        meeting = "urn:synth:paged-meeting:0"
+        attendee = "urn:synth:paged-person:0"
 
         def select(sparql):
             queries.append(sparql)
+            if len(queries) == 1:
+                return [{"m": meeting, "date": "2026-11-25"}]
+            if len(queries) == 2:
+                return [{"m": meeting, "pa": attendee}]
             return []
 
         with patch.object(server, "_sparql_select", side_effect=select):
@@ -315,20 +322,35 @@ class TimelineMeetingPage(unittest.TestCase):
                 destination=OUTBOUND_DESTINATION)
         self.assertIsNone(err)
         self.assertEqual(rows, [])
-        self.assertEqual(len(queries), 1)
-        query = " ".join(queries[0].split())
-        self.assertIn("SELECT ?m ?date WHERE", query)
-        page_start = query.index("SELECT ?m ?date WHERE")
-        page_end = query.index("OPTIONAL", page_start)
-        page = query[page_start:page_end]
+        self.assertEqual(len(queries), 3)
+        page = " ".join(queries[0].split())
+        self.assertIn("SELECT ?m ?date WHERE", page)
         self.assertIn("ORDER BY ASC(?date) LIMIT 7", page)
         self.assertIn('FILTER(SUBSTR(STR(?date), 1, 10) > "2026-11-20")', page)
         self.assertIn('FILTER(SUBSTR(STR(?date), 1, 10) < "2026-12-01")', page)
         self.assertNotIn("GROUP_CONCAT", page)
         self.assertNotIn("meetingAttendee", page)
         self.assertNotIn("privacyLevel", page)
-        self.assertIn("GROUP_CONCAT", query[:page_start])
-        self.assertTrue(query.endswith("GROUP BY ?m ?date ORDER BY ASC(?date)"))
+
+        attendees = " ".join(queries[1].split())
+        self.assertIn("VALUES ?m { <%s> }" % meeting, attendees)
+        self.assertIn("meetingAttendee", attendees)
+        self.assertNotIn("GROUP_CONCAT", attendees)
+        self.assertNotIn("privacyLevel", attendees)
+
+        detail = " ".join(queries[2].split())
+        self.assertIn("GROUP_CONCAT", detail)
+        self.assertTrue(detail.endswith("GROUP BY ?m ?date ORDER BY ASC(?date)"))
+        self.assertGreaterEqual(detail.count("VALUES ?m {"), 2)
+        self.assertIn("VALUES ?pa { <%s> }" % attendee, detail)
+
+    def test_empty_page_stops_before_attendee_and_detail_reads(self):
+        with patch.object(server, "_sparql_select", return_value=[]) as select:
+            rows, err = server._timeline_from_graph(
+                destination=OUTBOUND_DESTINATION)
+        self.assertIsNone(err)
+        self.assertEqual(rows, [])
+        self.assertEqual(select.call_count, 1)
 
 
 if __name__ == "__main__":
