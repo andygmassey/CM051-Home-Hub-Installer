@@ -799,18 +799,22 @@ arm "MUST-FAIL: the floor line with 0 cm044 rows is a FINDING, never CONVERGED" 
 
 
 # ---------------------------------------------------------------------------
-printf -- '\n-- 9b. WAITED ONCE: the early step only kicks, the late step waits, same predicate --\n'
+printf -- '\n-- 9b. WAITED ONCE: the early step only kicks, the first consumer waits, same predicate --\n'
 # ---------------------------------------------------------------------------
 # Before: a blocking wait right after the seeds (900 s) and, when it ended
 # cannot-run, a SECOND kickstart-and-wait (2700 s) before usage_journal_producers
-# (v1.0.129: 903 s then 2701 s, both cannot-run). Now: the runner calls the lib
-# twice, once with OSTLER_WIKI_WAIT_MODE=kick and once with =wait.
+# (v1.0.129: 903 s then 2701 s, both cannot-run). Then the single wait moved too
+# late: data_conservation read stale product counts before the compile finished.
+# Now the runner kicks once and the first of data_conservation or usage waits once.
 n_kick="$(grep -c '^OSTLER_WIKI_WAIT_MODE=kick wiki_summaries_wait' "$RUNNER" || true)"
 n_wait="$(grep -c 'OSTLER_WIKI_WAIT_MODE=wait .*wiki_summaries_wait' "$RUNNER" || true)"
 n_bare="$(grep -cE '^[[:space:]]*wiki_summaries_wait( |$)' "$RUNNER" || true)"
 [ "$n_kick" = 1 ] && [ "$n_wait" = 1 ] && [ "$n_bare" = 0 ]
 arm "the runner has exactly one kick call, one wait call and no bare full-wait call" $? \
     "kick=$n_kick wait=$n_wait bare=$n_bare"
+grep -q 'data_conservation|usage_journal_producers' "$RUNNER" && grep -q '"\$_WIKI_WAIT_DONE" -eq 0' "$RUNNER"
+arm "conservation and usage share the one guarded wait, with conservation able to run it first" $? \
+    "missing first-consumer case or once-only guard"
 grep -q 'WAIT CHANGE vs before' "$RUNNER"
 arm "and the runner prints a WAIT CHANGE vs before line" $? "missing in run_box_walk.sh"
 
