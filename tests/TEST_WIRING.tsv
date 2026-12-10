@@ -317,6 +317,7 @@ test_daemon_hold_registers_agree.sh	WIRED	.github/workflows/cut-gate-wrappers.ym
 test_daemon_pins_agree.sh	WIRED	.github/workflows/supply-chain-pins.yml
 test_daemon_warmup_loads_at_chat_num_ctx.sh	WIRED	.github/workflows/model-download-honesty.yml
 test_data_conservation_counted_run_row.sh	WIRED	.github/workflows/data-conservation-probe-tests.yml
+test_data_conservation_people_current_run.py	WIRED	.github/workflows/data-conservation-probe-tests.yml
 test_data_conservation_people_shown_and_whatsapp_runs.py	WIRED	.github/workflows/data-conservation-probe-tests.yml
 test_data_conservation_row_evidence.py	WIRED	.github/workflows/data-conservation-probe-tests.yml
 test_data_conservation_walk_fixture_is_typed.py	WIRED	.github/workflows/data-conservation-probe-tests.yml

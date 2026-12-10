@@ -25,7 +25,7 @@
       "unit": "people",
       "facts": {
         "in": "g.person.identities",
-        "stored": "cnt.loaded"
+        "stored": "cnt.identities.loaded"
       },
       "exclusions": [
         {
@@ -88,9 +88,16 @@
       "category": "person",
       "unit": "people",
       "facts": {
-        "in": "g.person.named",
+        "in": "people_index.total",
         "stored": "q.people.total"
-      }
+      },
+      "exclusions": [
+        {
+          "stage": "stored",
+          "fact": "people_index.backlog",
+          "reason": "writer-reported people without a current vector"
+        }
+      ]
     },
     {
      "category": "messages",
@@ -155,7 +162,7 @@
       "unit": "people",
       "facts": {
         "in": "g.person.identities",
-        "stored": "cnt.loaded"
+        "stored": "cnt.identities.loaded"
       },
       "exclusions": [
         {
@@ -218,9 +225,16 @@
       "category": "person",
       "unit": "people",
       "facts": {
-        "in": "g.person.named",
+        "in": "people_index.total",
         "stored": "q.people.total"
-      }
+      },
+      "exclusions": [
+        {
+          "stage": "stored",
+          "fact": "people_index.backlog",
+          "reason": "writer-reported people without a current vector"
+        }
+      ]
     },
     {
      "category": "messages",

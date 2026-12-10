@@ -24,6 +24,8 @@ SPEC = importlib.util.spec_from_file_location(
     "data_conservation", os.path.join(ROOT, "scripts", "box_walk_probes", "lib", "data_conservation.py"))
 dc = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(dc)
+dc.PEOPLE_COUNTS_LAG_WAIT_S = 0
+dc.PEOPLE_LAG_WAIT_S = 0
 
 # Synthetic fixture. Every token below must be absent from the evidence file.
 FIXTURE_TOKENS = ("Alex Doe", "Ben Doe", "Tom Smith", "alex doe", "ben doe", "tom smith",
