@@ -54,10 +54,10 @@ ROWS = [
 
 
 def _entries(rows=ROWS):
-    captured = {}
+    captured = {"queries": []}
 
     def _select(q, *a, **k):
-        captured.setdefault("q", q)
+        captured["queries"].append(q)
         return rows
 
     with patch.object(server, "query_google_calendar", return_value=[]), \
@@ -66,7 +66,7 @@ def _entries(rows=ROWS):
         result = server.api_timeline(days=7, past_days=3650, limit=200,
                                        destination="owner_local")
     by_title = {e["title"]: e for e in result["entries"]}
-    return by_title, captured.get("q", "")
+    return by_title, captured["queries"]
 
 
 def _instant(ts):
@@ -108,8 +108,8 @@ class TestTimelineKeepsMeetingTime(unittest.TestCase):
             self.assertIsInstance(row["all_day"], bool, title)
 
     def test_the_graph_query_reads_the_all_day_flag(self):
-        _, q = _entries()
-        self.assertIn("pwg:meetingAllDay", q)
+        _, queries = _entries()
+        self.assertTrue(any("pwg:meetingAllDay" in q for q in queries))
 
     def test_legacy_items_keep_their_date_shape(self):
         # The legacy `items` field (wiki, brief) still carries the date alone.
