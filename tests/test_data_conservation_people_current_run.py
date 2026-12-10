@@ -104,5 +104,56 @@ with patch.object(dc, "_read_people_index", return_value={}), \
 check("missing writer state cannot produce a vector PASS",
       "q.people.total" not in facts)
 
+preference_doc = {
+    "schema": 1,
+    "complete": True,
+    "total": 4,
+    "groups": {
+        "source=apple|category=music": {
+            "stored": 3, "denied": 1, "reasons": {"subject_is_an_email_reply_forward": 1},
+        },
+        "source=csv|category=food": {
+            "stored": 1, "denied": 1, "reasons": {"generic_csv_fallback_parser": 1},
+        },
+    },
+}
+with tempfile.TemporaryDirectory() as tmp:
+    pref_dir = os.path.join(tmp, "Preferences")
+    os.makedirs(pref_dir)
+    with open(os.path.join(pref_dir, "_preference_counts.json"), "w") as fh:
+        json.dump(preference_doc, fh)
+    facts = {
+        "q.preferences.total": 4,
+        "q.preferences.source=apple|category=music": 3,
+        "q.preferences.source=csv|category=food": 1,
+    }
+    with patch.object(dc, "WIKI_DIR", tmp):
+        dc.collect_preference_counts(facts, {})
+    check("converged product census supplies measured preference exclusions",
+          facts.get("w.denied.preferences.source=apple|category=music") == 1
+          and facts.get("w.denied_reason.preferences.subject_is_an_email_reply_forward|source=apple|category=music") == 1)
+
+    facts = {
+        "q.preferences.total": 4,
+        "q.preferences.source=apple|category=music": 2,
+        "q.preferences.source=csv|category=food": 1,
+    }
+    with patch.object(dc, "WIKI_DIR", tmp):
+        dc.collect_preference_counts(facts, {})
+    check("stale product census cannot supply an exclusion",
+          not any(k.startswith("w.denied") for k in facts))
+
+    with open(os.path.join(pref_dir, "_preference_counts.json"), "w") as fh:
+        json.dump(dict(preference_doc, complete=False), fh)
+    facts = {
+        "q.preferences.total": 4,
+        "q.preferences.source=apple|category=music": 3,
+        "q.preferences.source=csv|category=food": 1,
+    }
+    with patch.object(dc, "WIKI_DIR", tmp):
+        dc.collect_preference_counts(facts, {})
+    check("incomplete product census stays unmeasured",
+          not any(k.startswith("w.denied") for k in facts))
+
 print("FAIL: " + "; ".join(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

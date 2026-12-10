@@ -481,6 +481,41 @@ def shown_source_sum(facts, coll):
     return sum(vals) if vals else None
 
 
+def collect_preference_counts(facts, meta):
+    """Read CM044's counts-only census only when it describes the same stored
+    population as the independent Qdrant read. Stale or partial data is not an
+    exclusion measurement."""
+    path = os.path.join(WIKI_DIR, "Preferences", "_preference_counts.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        meta["preference_counts"] = "absent or unreadable"
+        return
+    if not isinstance(data, dict) or data.get("schema") != 1 or data.get("complete") is not True:
+        meta["preference_counts"] = "unmeasured"
+        return
+    groups = data.get("groups")
+    if not isinstance(groups, dict) or facts.get("q.preferences.total") != data.get("total"):
+        meta["preference_counts"] = "stale total"
+        return
+    for key, group in groups.items():
+        if not isinstance(group, dict) or facts.get("q.preferences." + key) != group.get("stored"):
+            meta["preference_counts"] = "stale group: " + str(key)
+            return
+    for key, group in groups.items():
+        denied = group.get("denied")
+        reasons = group.get("reasons")
+        if not isinstance(denied, int) or not isinstance(reasons, dict):
+            meta["preference_counts"] = "malformed group"
+            return
+        facts["w.denied.preferences." + key] = denied
+        for reason, count in reasons.items():
+            if isinstance(count, int):
+                facts["w.denied_reason.preferences.%s|%s" % (reason, key)] = count
+    meta["preference_counts"] = "converged"
+
+
 def collect_qdrant(facts, meta, hdr, corpus):
     noise = load_noise_reason(meta)
     for coll, (keys, pairs, disp) in COLLECTION_SPEC.items():
@@ -1020,6 +1055,7 @@ def collect():
         facts["w.corpus_chars"] = len(corpus)       # the control: the wiki WAS read
     collect_logs(facts, meta)
     collect_qdrant(facts, meta, hdr, corpus)
+    collect_preference_counts(facts, meta)
     collect_oxigraph(facts, meta, hdr)
     collect_people_graph(facts, meta, hdr)
     collect_people_counts(facts, meta)
