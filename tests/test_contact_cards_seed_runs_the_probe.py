@@ -454,7 +454,7 @@ def test_people_count_agreement_passes_with_the_seed_and_the_cap_is_a_probe_tole
 
 def test_real_contacts_seed_only_the_two_lookalike_controls_and_cleanup_preserves_the_customer(stores, home):
     stores.g.update(
-        'PREFIX pwg: <%s> INSERT DATA { <%s> a pwg:Person ; pwg:displayName "Customer Synthetic" ; '
+        'PREFIX pwg: <%s> INSERT DATA { <%s> a pwg:Person ; pwg:displayName "Sam Doe" ; '
         'pwg:hasIdentifier <urn:x:c> . <urn:x:c> pwg:identifierType "icloud_contact_uid" ; '
         'pwg:identifierValue "SYNTH-REAL" }' % (PWG, CUSTOMER))
     state, log = run_seed(home, stores)
