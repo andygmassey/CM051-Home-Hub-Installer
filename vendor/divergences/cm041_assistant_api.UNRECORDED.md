@@ -2476,3 +2476,15 @@ The Mini measurement found the meetings leg timed out at 30.008 seconds while ph
 `_timeline_from_graph` now selects the limited, ordered meeting page in a subquery before joining attendees and meeting or attendee privacy levels. The outer `GROUP_CONCAT` work therefore covers only the selected meeting page. Privacy decisions, fail-closed handling, row shape, ordering, limits and exclusive date-window behaviour are unchanged. No timeout, retry, gateway, photos or conversations behaviour changes.
 
 Proof: `tests/test_vendored_timeline_outbound_l3.py` adds real-rdflib paging regressions and a deterministic performance-shape control that requires the page subquery to contain the date filters, ordering and limit before attendee or privacy joins. The old unbounded query goes red on that control. The focused suites pass: 16 Timeline unit tests, 20 privacy/digest tests, six degraded-source tests, and the Timeline source-contract script.
+
+## v1.0.137 Timeline privacy subquery scoping (2026-12-10)
+
+Tree: `cm041/assistant_api`. Pin HELD at CM041 `2016d527d72a337577410e6a3025fe2b0dc3f22a`.
+
+The meeting-page subquery alone did not bound the privacy work: `_pr.optional_level` was still called without its `subjects=` argument, so each nested level read aggregated the whole store on every evaluation. On the Mini the selected page took 0.07 seconds, its attendee lookup 0.01 seconds, and the fully scoped 200-row detail aggregation 0.217 seconds, against the previous 30-second timeout.
+
+`_timeline_from_graph` now performs three bounded reads: the limited ordered meeting page, attendee IDs for exactly that page, then details with the selected meeting and attendee IDs passed to both privacy subqueries. Privacy decisions, fail-closed handling, row shape, ordering, limits and exclusive date-window behaviour are unchanged. No timeout, retry, gateway or dependency change.
+
+Proof: `tests/test_vendored_timeline_outbound_l3.py` is 17/17 on real rdflib plus deterministic three-read scoping controls. The new scoping control goes red with an AssertionError against the pre-repair query. The canned attendee-less fixture now names its page, attendee and detail reads explicitly; an empty page stops after one read.
+
+Divergence record: regenerated with `scripts/regenerate_divergence_patch.sh cm041/assistant_api --write` against an isolated source checkout at the exact pin. The dry run and write both exited 0. The tool verified that source at the pin plus the new patch reconstructs every vendored byte; it changed no shipped bytes. This entry records why the new timeline divergence exists.

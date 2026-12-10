@@ -98,8 +98,14 @@ LIVE = [{"start": day(1) + "T10:00:00", "summary": "Dentist " + DASH + " check-u
 
 
 def fake_sparql(query):
-    limit = int(re.search(r"LIMIT (\d+)", query).group(1))
-    return GRAPH[:limit]
+    if "SELECT ?m ?date WHERE" in query:
+        limit = int(re.search(r"LIMIT (\d+)", query).group(1))
+        return [{"m": r["m"], "date": r["date"]} for r in GRAPH[:limit]]
+    if "SELECT ?m ?pa WHERE" in query:
+        return []
+    if "SELECT ?m ?date (SAMPLE" in query:
+        return GRAPH
+    return []
 
 
 class _Resp:
