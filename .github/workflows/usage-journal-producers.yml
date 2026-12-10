@@ -93,6 +93,10 @@ on:
       # doctrine as ostler_fda/cm041 above -- what SHIPS is the vendored tree.
       - 'vendor/cm019_preferences/services/ingest/src/vectorizer.py'
       - 'vendor/cm019_preferences/services/ingest/src/_vendor/**'
+      - 'vendor/cm019_preferences/services/enrich/src/derive/stated_model.py'
+      - 'vendor/cm019_preferences/services/enrich/src/derive/cuisine_local_model.py'
+      - 'vendor/cm041/assistant_api/browsing_enrich.py'
+      - 'tests/test_bursar_generate_usage.py'
       - 'vendor/cm024_knowledge/ostler_knowledge/ingestion/embedder.py'
       - 'vendor/cm024_knowledge/ostler_knowledge/ingestion/classifier.py'
       - 'vendor/cm024_knowledge/ostler_knowledge/knowledge/email_summarizer.py'
@@ -221,6 +225,14 @@ jobs:
       - name: '#2472 cm019 vectorizer writes a record'
         if: always()
         run: /bin/bash tests/test_cm019_vectorizer_usage_journal.sh
+
+      - name: 'v1.0.137 generation producers record measured usage'
+        if: always()
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check 'pyyaml>=6.0' \
+            || python3 -m pip install --quiet --disable-pip-version-check \
+                 --break-system-packages 'pyyaml>=6.0'
+          python3 tests/test_bursar_generate_usage.py
 
       - name: '#2603 hub_screens_customer_read sums calls, not rows'
         if: always()
@@ -491,6 +503,14 @@ jobs:
       - name: '#2472 cm019 vectorizer writes a record, on bash 3.2 + BSD'
         if: always()
         run: /bin/bash tests/test_cm019_vectorizer_usage_journal.sh
+
+      - name: 'v1.0.137 generation producers record measured usage, on macOS'
+        if: always()
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check 'pyyaml>=6.0' \
+            || python3 -m pip install --quiet --disable-pip-version-check \
+                 --break-system-packages 'pyyaml>=6.0'
+          python3 tests/test_bursar_generate_usage.py
 
       - name: '#2603 hub_screens_customer_read sums calls, not rows, on bash 3.2 + BSD'
         if: always()

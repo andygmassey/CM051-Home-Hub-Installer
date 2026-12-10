@@ -589,3 +589,16 @@ Tree `cm019_preferences`. CM051-only, not in personal-world-graph; pin unchanged
 - `services/enrich/src/enricher.py`: `LOOKUP_CLIENT_GROUPS`, `lookup_group()` and `EnrichmentService._count_lookup()` added; one `_count_lookup` call at the dispatch point of `enrich_preference` (after every gate, so a refused item is never counted); `enrich_batch`'s finally-block logs ONE more line per batch: `enrichment looked up per client: music=N books=N films=N podcasts=N places=N food=N interests=N`. Counts only, no subject.
 - Why: the walk probe `enrichment_reaches_clients` had no per-client evidence and was CANNOT-RUN. Test: tests/test_vendored_enrich_batch_client_counts.py (red on the old enricher). Registry entry: CM019_DIVERGENCE_REGISTRY.md, same date.
 - Retire: port the hunk upstream, re-pin past it.
+
+
+## v1.0.137 Bursar generation accounting (2026-12-10)
+
+Tree: `cm019_preferences`. Pin HELD.
+
+The v1.0.137 e13 walk's customer-read probe measured successful Ollama generation calls that produced no usage-journal rows. Static inspection found two direct generation producers without writers: `services/enrich/src/derive/stated_model.py` and `services/enrich/src/derive/cuisine_local_model.py`.
+
+Both now pass the actual Ollama response through the vendored `tokens_from_ollama` and `record_usage`, using purpose `enriching`, the actual model, measured counts only and process-scoped session prefixes `cm019-stated-` and `cm019-cuisine-`. Accounting is best-effort and cannot break enrichment. Transport failures write nothing. No network route, credential, dependency or model behaviour changes.
+
+Proof: `tests/test_bursar_generate_usage.py`, six synthetic tests wired into both Ubuntu and macOS jobs in `.github/workflows/usage-journal-producers.yml`. The unmodified producer assertions were red before the repair and all six pass after it. This entry does not claim closure of the separately measured unrecorded embedding calls or live-caller attribution, which remains CANNOT-RUN because the relevant derive logs were overwritten.
+
+Retire: port both writer hunks upstream and re-pin past them.

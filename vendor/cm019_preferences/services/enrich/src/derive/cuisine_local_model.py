@@ -56,7 +56,20 @@ def ollama_generate(model: Optional[str] = None, base: str = OLLAMA_URL, timeout
         req = urllib.request.Request(base + "/api/generate", body, {"content-type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return (json.load(r).get("response") or "").strip()
+                data = json.load(r)
+            try:
+                from services.ingest.src._vendor.ostler_usage_journal import record_usage, tokens_from_ollama
+                prompt, completion = tokens_from_ollama(data if isinstance(data, dict) else {})
+                record_usage(
+                    model=name,
+                    input_tokens=prompt,
+                    output_tokens=completion,
+                    purpose="enriching",
+                    session_id=f"cm019-cuisine-{os.getpid()}",
+                )
+            except Exception:
+                pass
+            return (data.get("response") or "").strip()
         except Exception:
             return None
 
