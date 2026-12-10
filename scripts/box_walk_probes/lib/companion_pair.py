@@ -201,17 +201,19 @@ def _result(ok, stage, http=None, detail="", token=None, replay_http=None):
 
 def _admin(admin_token_path):
     try:
-        tok = open(os.path.expanduser(admin_token_path)).read().strip()
+        with open(os.path.expanduser(admin_token_path)) as fh:
+            tok = fh.read().strip()
     except OSError:
         return None
     return tok or None
 
 
-def open_window(admin_base, admin_token):
-    """The owner opens a pairing window. Returns (pairing_token, rp_id, hub_addr, detail)."""
+def open_window(admin_base, admin_token, owner_token):
+    """The owner opens a pairing window using both reviewed credentials."""
     try:
         rc, body = _http("POST", admin_base.rstrip("/") + "/admin/paircode/new", b"",
-                         {"Authorization": "Bearer " + admin_token})
+                         {"Authorization": "Bearer " + admin_token,
+                          "X-Ostler-Owner": owner_token})
     except Exception as exc:
         return None, None, None, "admin endpoint unreachable ({})".format(str(exc)[:80])
     try:
@@ -224,11 +226,15 @@ def open_window(admin_base, admin_token):
         return None, None, None, "no qr_payload.pairing_token in the admin response (http {}, {} bytes)".format(rc, len(body))
 
 
-def pair(admin_base, gateway, admin_token_path, replay=False):
+def pair(admin_base, gateway, admin_token_path, replay=False,
+         owner_token_path="~/.ostler/secrets/owner_token"):
     admin = _admin(admin_token_path)
     if not admin:
         return _result(False, "admin", None, "no readable admin token at {}".format(admin_token_path))
-    token, rp_id, _hub, detail = open_window(admin_base, admin)
+    owner = _admin(owner_token_path)
+    if not owner:
+        return _result(False, "owner", None, "no readable owner token at {}".format(owner_token_path))
+    token, rp_id, _hub, detail = open_window(admin_base, admin, owner)
     if not token:
         return _result(False, "window", None, detail)
     gw = gateway.rstrip("/")
@@ -276,13 +282,15 @@ def pair(admin_base, gateway, admin_token_path, replay=False):
                    dev, replay_http)
 
 
-def legacy(admin_base, gateway, admin_token_path):
+def legacy(admin_base, gateway, admin_token_path,
+           owner_token_path="~/.ostler/secrets/owner_token"):
     """The OLD probe flow, for the red arm only: 6-digit code -> POST /pair."""
     admin = _admin(admin_token_path)
-    if not admin:
-        return _result(False, "admin", None, "no admin token")
+    owner = _admin(owner_token_path)
+    if not admin or not owner:
+        return _result(False, "admin", None, "no admin or owner token")
     rc, body = _http("POST", admin_base.rstrip("/") + "/admin/paircode/new", b"",
-                     {"Authorization": "Bearer " + admin})
+                     {"Authorization": "Bearer " + admin, "X-Ostler-Owner": owner})
     try:
         code = json.loads(body).get("pairing_code")
     except Exception:
@@ -461,10 +469,11 @@ def main(argv):
         args = (a.get("--admin-base", "http://127.0.0.1:8000"),
                 a.get("--gateway", "https://127.0.0.1:8443"),
                 a.get("--admin-token-path", "~/.ostler/secrets/zeroclaw_admin_token"))
+        owner_path = a.get("--owner-token-path", "~/.ostler/secrets/owner_token")
         if argv[0] == "pair":
-            print(json.dumps(pair(*args, replay=a.get("--replay") == "1")))
+            print(json.dumps(pair(*args, replay=a.get("--replay") == "1", owner_token_path=owner_path)))
         else:
-            print(json.dumps(legacy(*args)))
+            print(json.dumps(legacy(*args, owner_token_path=owner_path)))
         return 0
     print(__doc__)
     return 2

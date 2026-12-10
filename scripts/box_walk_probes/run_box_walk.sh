@@ -85,6 +85,20 @@ if [ ! -d "$PROBE_DIR" ]; then
     exit 2
 fi
 
+# Direct probe runs get the same verified oracle as ttywalk; never rely on a
+# manually copied Studio checkout. Listing probes is read-only and skips setup.
+if [ "$LIST_ONLY" -eq 0 ]; then
+    if [ -n "${OSTLER_SEED_DIR:-}" ]; then
+        python3 "$HERE/seed_oracle_setup.py" verify --source "$OSTLER_SEED_DIR" >/dev/null || exit 2
+    else
+        _seed_scratch="${OSTLER_SEED_ORACLE_SCRATCH:-$HOME/Developer/orm/scratch/ostler-walk-setup}"
+        OSTLER_SEED_DIR="$(python3 "$HERE/seed_oracle_setup.py" stage \
+            --destination "$_seed_scratch/seed-oracle" --scratch-root "$_seed_scratch")" || exit 2
+        unset _seed_scratch
+    fi
+    export OSTLER_SEED_DIR
+fi
+
 # Collect probes. nullglob so a non-matching glob yields nothing rather than a
 # literal "*.sh" -- and an explicit count check below, because an empty list
 # must be a hard failure and not a clean run.
