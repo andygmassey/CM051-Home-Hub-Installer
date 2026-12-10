@@ -46,8 +46,9 @@
 # TEARDOWN: after the reads, each seeded id is forgotten with the harness's own
 # forget statements (conversation_seed.sh forget step, run under /bin/sh). Before
 # and after counts are reported, and a non-zero count before the delete is the
-# positive control. Residue after the delete is CANNOT-RUN. Needs
-# OSTLER_NO_L3_OWNER_ID (the box's owner id, from the walker's environment).
+# positive control. Residue after the delete is CANNOT-RUN. The owner id comes
+# from OSTLER_NO_L3_OWNER_ID when supplied, otherwise the box must return exactly
+# one urn:ostler:user/ graph; zero or multiple graphs refuse before any write.
 #
 # WHAT IT MEASURES: the Hub's loopback routes (CM041 ical-server.py, :8090),
 # so a FAIL is a CM041 source defect, not an oa #716 defect. The one exception
