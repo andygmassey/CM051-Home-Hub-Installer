@@ -228,7 +228,11 @@ jobs:
 
       - name: 'v1.0.137 generation producers record measured usage'
         if: always()
-        run: python3 tests/test_bursar_generate_usage.py
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check 'pyyaml>=6.0' \
+            || python3 -m pip install --quiet --disable-pip-version-check \
+                 --break-system-packages 'pyyaml>=6.0'
+          python3 tests/test_bursar_generate_usage.py
 
       - name: '#2603 hub_screens_customer_read sums calls, not rows'
         if: always()
@@ -502,7 +506,11 @@ jobs:
 
       - name: 'v1.0.137 generation producers record measured usage, on macOS'
         if: always()
-        run: python3 tests/test_bursar_generate_usage.py
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check 'pyyaml>=6.0' \
+            || python3 -m pip install --quiet --disable-pip-version-check \
+                 --break-system-packages 'pyyaml>=6.0'
+          python3 tests/test_bursar_generate_usage.py
 
       - name: '#2603 hub_screens_customer_read sums calls, not rows, on bash 3.2 + BSD'
         if: always()
