@@ -31,7 +31,7 @@
 #
 #   1. IT IS WIRED. The runner sources the lib and calls wiki_summaries_wait
 #      BELOW the usage seed and ABOVE the phase-2 loop, and the runner's three
-#      cited lines (:42 :44 :100) still say what is cited.
+#      cited statements still say what is cited.
 #   2. THE KICKSTART TEXT. What reaches launchctl is exactly
 #      `kickstart -k gui/<id -u>/com.creativemachines.ostler.wiki-recompile`.
 #   3. COMPLETION IS LIVENESS AND GROWTH, NEVER THE PID ALONE. A live pid with
@@ -282,15 +282,14 @@ arm "the wait runs AFTER the usage seed (:$usage_line), so the seeded content is
 arm "the wait runs BEFORE the phase-2 probe loop (:$loop_line); a wait after it waits for nothing)" $? \
     "wait at $call_line, probe loop at $loop_line"
 
-# The three line citations at the top of the runner must survive this wiring.
-# CM051 #2564 moved the probe glob from :83 to :100 (the --read-only /
-# --allow-writes flag parsing grew between EX_CANNOT_RUN and the glob); :42
-# and :44 are unaffected since nothing was inserted above them.
-[ "$(sed -n '42p' "$RUNNER")" = 'PROBE_DIR="$HERE/probes"' ] \
-    && [ "$(sed -n '44p' "$RUNNER")" = 'EX_CANNOT_RUN=78' ] \
-    && [ "$(sed -n '100p' "$RUNNER")" = 'for f in "$PROBE_DIR"/*.sh; do' ]
-arm "the runner's three cited lines (:42 :44 :100) still say what is cited" $? \
-    "42=[$(sed -n '42p' "$RUNNER")] 44=[$(sed -n '44p' "$RUNNER")] 100=[$(sed -n '100p' "$RUNNER")]"
+# The three runner statements cited by this test must survive the wiring.
+# Locate them by content so an unrelated setup insertion cannot stale the test.
+probe_dir_line="$(grep -n '^PROBE_DIR="\$HERE/probes"$' "$RUNNER" | head -1 | cut -d: -f1)"
+cannot_line="$(grep -n '^EX_CANNOT_RUN=78$' "$RUNNER" | head -1 | cut -d: -f1)"
+glob_line="$(grep -n '^for f in "\$PROBE_DIR"/\*.sh; do$' "$RUNNER" | head -1 | cut -d: -f1)"
+[ -n "$probe_dir_line" ] && [ -n "$cannot_line" ] && [ -n "$glob_line" ]
+arm "the runner's three cited statements still say what is cited" $? \
+    "PROBE_DIR=$probe_dir_line EX_CANNOT_RUN=$cannot_line glob=$glob_line"
 
 # ONE RESOLVER, NOT TWO: the lib asks the probe where the journal is.
 grep -q -- '--print-journal-path' "$LIB" && grep -q -- '--print-journal-path' "$PROBE"
