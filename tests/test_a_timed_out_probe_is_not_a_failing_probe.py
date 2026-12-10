@@ -574,5 +574,116 @@ else:
     bad(f"a timed-out data_conservation read {getattr(_dc_res, 'status', _dc_res)!r}")
 
 print()
+print("--- settling_json_refreshes: the cap fits its declared 1000-second wait ---")
+for _k in ("OSTLER_SETTLING_REFRESH_WAIT_S", "OSTLER_BOX_WALK_SETTLING_JSON_TIMEOUT_SECONDS"):
+    os.environ.pop(_k, None)
+_settling_declared = vcm._settling_json_declared_wait(REPO)
+if _settling_declared == 1000:
+    ok("the 1000-second wait was READ from the real settling probe")
+else:
+    bad(f"settling wait read as {_settling_declared!r}, expected 1000")
+_settling_cap = vcm._settling_json_timeout_seconds(_settling_declared)
+if _settling_cap == 1000 + vcm.SETTLING_JSON_TIMEOUT_MARGIN_SECONDS:
+    ok(f"the derived cap is the declared wait plus margin ({_settling_cap}s)")
+else:
+    bad(f"settling cap computed {_settling_cap}s")
+if _settling_cap > vcm.BOX_WALK_PROBE_TIMEOUT_SECONDS:
+    ok(f"the derived cap clears the old flat 600-second kill ({_settling_cap}s)")
+else:
+    bad("the settling probe would still be killed before its second read")
+os.environ["OSTLER_SETTLING_REFRESH_WAIT_S"] = "1200"
+try:
+    _settling_raised = vcm._settling_json_timeout_seconds(_settling_declared)
+finally:
+    os.environ.pop("OSTLER_SETTLING_REFRESH_WAIT_S", None)
+if _settling_raised == 1200 + vcm.SETTLING_JSON_TIMEOUT_MARGIN_SECONDS:
+    ok("the probe's own wait environment moves the cap with it")
+else:
+    bad(f"the cap ignored OSTLER_SETTLING_REFRESH_WAIT_S ({_settling_raised}s)")
+if vcm._settling_json_timeout_seconds(None) == vcm.BOX_WALK_PROBE_TIMEOUT_SECONDS:
+    ok("an unreadable declaration takes the flat cap, not a generous guess")
+else:
+    bad("an unreadable settling declaration did not take the flat cap")
+if vcm._settling_json_timeout_seconds(10_000_000) == vcm.SETTLING_JSON_TIMEOUT_CEILING_SECONDS:
+    ok("MUST-MISS: an absurd wait is clamped at the bounded ceiling")
+else:
+    bad("the settling ceiling did not clamp an absurd wait")
+write_probe("settling_json_refreshes", '#!/bin/bash\nWAIT_S="${OSTLER_SETTLING_REFRESH_WAIT_S:-1000}"\necho "VERDICT: PASS"\nexit 0\n')
+captured.clear()
+vcm.subprocess.run = _fake_run
+try:
+    run("settling_json_refreshes")
+finally:
+    vcm.subprocess.run = _orig_subprocess_run
+if captured.get("timeout") == _settling_cap:
+    ok(f"check_box_walk_probe actually uses the settling cap ({captured.get('timeout')}s)")
+else:
+    bad(f"settling invocation used timeout={captured.get('timeout')!r}, expected {_settling_cap}s")
+captured.clear()
+vcm.subprocess.run = _fake_run
+try:
+    run("some_other_probe")
+finally:
+    vcm.subprocess.run = _orig_subprocess_run
+if captured.get("timeout") == vcm.BOX_WALK_PROBE_TIMEOUT_SECONDS:
+    ok("CONTROL: the global cap for unrelated probes remains 600 seconds")
+else:
+    bad("the settling-specific cap leaked to an unrelated probe")
+
+print()
+print("--- people-count timeout reader keeps curl config argv intact under zsh ---")
+_fake_home = work / "fake-home"
+_fake_conf = _fake_home / ".ostler" / "secrets" / "store-curl.conf"
+_fake_conf.parent.mkdir(parents=True)
+_fake_conf.write_text("# synthetic empty config\n")
+_fake_bin = work / "fake-bin"
+_fake_bin.mkdir()
+_fake_curl = _fake_bin / "curl"
+_fake_curl.write_text(
+    "#!/bin/sh\n"
+    "printf '%s\\n' \"$@\" > \"$CURL_ARGS\"\n"
+    "printf '%s\\n' '{\"results\":{\"bindings\":[{\"n\":{\"value\":\"11866\"}}]}}'\n"
+)
+_fake_curl.chmod(0o755)
+_captured_remote = []
+def _capture_remote(args, capture_output=True, check=False, timeout=None):
+    _captured_remote.append(args)
+    return subprocess.CompletedProcess(
+        args, 0,
+        stdout=b'{"results":{"bindings":[{"n":{"value":"11866"}}]}}', stderr=b"")
+vcm.subprocess.run = _capture_remote
+os.environ["OSTLER_BOX_HOST"] = "synthetic.invalid"
+os.environ["OSTLER_PROBE_STORE_CURL_CONF"] = "$HOME/.ostler/secrets/store-curl.conf"
+try:
+    _people_n = vcm._people_count_for_timeout(REPO)
+finally:
+    vcm.subprocess.run = _orig_subprocess_run
+    os.environ.pop("OSTLER_BOX_HOST", None)
+    os.environ.pop("OSTLER_PROBE_STORE_CURL_CONF", None)
+if _people_n == 11866 and _captured_remote:
+    ok("the aggregate reader parsed its synthetic SPARQL response")
+else:
+    bad(f"aggregate reader returned {_people_n!r} with capture={_captured_remote!r}")
+_remote_people_cmd = _captured_remote[0][-1] if _captured_remote else ""
+_shells = ["/bin/sh"]
+if pathlib.Path("/bin/zsh").is_file():
+    _shells.append("/bin/zsh")
+else:
+    print("  [SKIP] /bin/zsh is absent on this runner; the macOS job supplies the zsh arm")
+for _shell in _shells:
+    _args_out = work / ("curl-argv-" + pathlib.Path(_shell).name)
+    _env = dict(os.environ, HOME=str(_fake_home), PATH=str(_fake_bin) + ":/usr/bin:/bin",
+                CURL_ARGS=str(_args_out))
+    _proc = _orig_subprocess_run([_shell, "-c", _remote_people_cmd], env=_env,
+                                 capture_output=True, check=False, timeout=20)
+    _argv = _args_out.read_text().splitlines() if _args_out.is_file() else []
+    _separate = "-K" in _argv and _argv[_argv.index("-K") + 1] == str(_fake_conf)
+    _combined = any(a.startswith("-K ") for a in _argv)
+    if _proc.returncode == 0 and _separate and not _combined:
+        ok(f"{_shell}: curl received -K and the config path as separate arguments")
+    else:
+        bad(f"{_shell}: rc={_proc.returncode} argv={_argv!r}")
+
+print()
 print(f"== {PASS} pass / {FAIL} fail / {PASS + FAIL} total ==")
 sys.exit(1 if FAIL else 0)

@@ -86,15 +86,25 @@ for i in range(50):
 def fake_sparql(query):
     if "PhotoEvent" in query:
         return []  # this synthetic box has no Photos events
-    start = re.search(r'> "(\d{4}-\d{2}-\d{2})"\)', query)
-    end = re.search(r'< "(\d{4}-\d{2}-\d{2})"\)', query)
-    limit = int(re.search(r"LIMIT (\d+)", query).group(1))
-    asc = "ORDER BY ASC" in query
-    rows = [r for r in GRAPH
-            if (not start or r["date"] > start.group(1))
-            and (not end or r["date"] < end.group(1))]
-    rows.sort(key=lambda r: r["date"], reverse=not asc)
-    return rows[:limit]
+    if "SELECT ?m ?date WHERE" in query:
+        start = re.search(r'> "(\d{4}-\d{2}-\d{2})"\)', query)
+        end = re.search(r'< "(\d{4}-\d{2}-\d{2})"\)', query)
+        limit = int(re.search(r"LIMIT (\d+)", query).group(1))
+        asc = "ORDER BY ASC" in query
+        rows = [r for r in GRAPH
+                if (not start or r["date"] > start.group(1))
+                and (not end or r["date"] < end.group(1))]
+        rows.sort(key=lambda r: r["date"], reverse=not asc)
+        return [{"m": r["m"], "date": r["date"]} for r in rows[:limit]]
+    if "SELECT ?m ?pa WHERE" in query:
+        return []
+    if "SELECT ?m ?date (SAMPLE" in query:
+        values = re.search(r"VALUES \?m \{ ([^}]*) \}", query)
+        selected = set(re.findall(r"<([^>]+)>", values.group(1))) if values else set()
+        rows = [r for r in GRAPH if r["m"] in selected]
+        rows.sort(key=lambda r: r["date"], reverse="ORDER BY DESC" in query)
+        return rows
+    return []
 
 
 CONVERSATIONS = [

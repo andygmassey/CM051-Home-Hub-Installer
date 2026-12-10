@@ -258,6 +258,20 @@ def _sparql(kind, text):
     return int(code or 0), body
 
 
+def _owner_id_from_graph():
+    """Return the one owner graph id without exposing it in logs."""
+    code, body = _sparql("query",
+        "SELECT DISTINCT ?g WHERE { GRAPH ?g { ?s ?p ?o } "
+        "FILTER(STRSTARTS(STR(?g), \"urn:ostler:user/\")) } LIMIT 5")
+    if code != 200:
+        raise RuntimeError("owner graph query HTTP %s" % code)
+    rows = json.loads(body)["results"]["bindings"]
+    graphs = sorted({row["g"]["value"] for row in rows})
+    if len(graphs) != 1:
+        raise RuntimeError("expected exactly one owner graph, found %d" % len(graphs))
+    return graphs[0].split("urn:ostler:user/", 1)[1]
+
+
 def _count(where):
     """COUNT(*) over a graph pattern, in the default graph and every named graph."""
     code, body = _sparql("query",
@@ -907,6 +921,35 @@ def self_test():
         if got != expect:
             bad.append("%s: wanted %r, got %r" % (label, expect, got))
 
+    real_sparql = globals()["_sparql"]
+    try:
+        globals()["_sparql"] = lambda kind, text: (200, json.dumps({"results": {"bindings": [
+            {"g": {"value": "urn:ostler:user/fixtureowner"}},
+            {"g": {"value": "urn:ostler:user/fixtureowner"}}]}}))
+        want("one owner graph is derived from duplicate result rows", _owner_id_from_graph(), "fixtureowner")
+        globals()["_sparql"] = lambda kind, text: (200, json.dumps({"results": {"bindings": []}}))
+        try:
+            _owner_id_from_graph()
+            want("zero owner graphs refuses", "no refusal", "refused")
+        except RuntimeError as exc:
+            want("zero owner graphs refuses", str(exc), "expected exactly one owner graph, found 0")
+        globals()["_sparql"] = lambda kind, text: (200, json.dumps({"results": {"bindings": [
+            {"g": {"value": "urn:ostler:user/fixtureowner"}},
+            {"g": {"value": "urn:ostler:user/otherowner"}}]}}))
+        try:
+            _owner_id_from_graph()
+            want("two owner graphs refuse", "no refusal", "refused")
+        except RuntimeError as exc:
+            want("two owner graphs refuse", str(exc), "expected exactly one owner graph, found 2")
+        globals()["_sparql"] = lambda kind, text: (503, "{}")
+        try:
+            _owner_id_from_graph()
+            want("owner graph HTTP error refuses", "no refusal", "refused")
+        except RuntimeError as exc:
+            want("owner graph HTTP error refuses", str(exc), "owner graph query HTTP 503")
+    finally:
+        globals()["_sparql"] = real_sparql
+
     for path in ("timeline", "reply_debt", "brief_catchup"):
         want(path + " missing capture", classify_path(None, "QUARTZ1", "http 500")["status"], "not_captured")
         want(path + " empty capture", classify_path("  ", "QUARTZ1")["status"], "empty")
@@ -1086,8 +1129,11 @@ def self_test():
 def main():
     owner = os.environ.get("OSTLER_NO_L3_OWNER_ID", "")
     if not owner:
-        print(json.dumps({"error": "OSTLER_NO_L3_OWNER_ID is unset; teardown needs the box owner id"}))
-        return 0
+        try:
+            owner = _owner_id_from_graph()
+        except Exception as exc:
+            print(json.dumps({"error": "could not derive exactly one owner graph id: " + str(exc)[:160]}))
+            return 0
     token = _token()
     # Unique per run: a second run must not be fooled by the first run's rows.
     stamp = uuid.uuid4().hex[:12]

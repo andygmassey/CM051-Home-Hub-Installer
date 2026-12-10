@@ -10663,42 +10663,24 @@ def _timeline_from_graph(past_days=730, limit=200, start=None, end=None,
     cutoff = (datetime.now(timezone.utc)
               - timedelta(days=max(1, past_days))).strftime("%Y-%m-%d")
     level_select = ''
-    level_where = ''
     if outbound:
         level_select = (
             ' (GROUP_CONCAT(DISTINCT STR(?mpriv); SEPARATOR="|") AS ?mlevels) '
             '(GROUP_CONCAT(DISTINCT COALESCE(STR(?apriv), "none"); '
             'SEPARATOR="|") AS ?alevels)'
         )
+
         # level_where is spliced into the outer .format() below, so the helper
         # SQL is brace-escaped here; the literal braces stay as they were.
         def _esc(t):
             return t.replace('{', '{{').replace('}', '}}')
-        level_where = (
-            '  ' + _esc(_pr.optional_level('m', 'mpriv')) + '\n'
-            '  OPTIONAL {{ ?m pwg:meetingAttendee ?pa . '
-            + _esc(_pr.optional_level('pa', 'apriv')) + ' }}\n'
-        )
     try:
-        rows = _sparql_select(
+        page_rows = _sparql_select(
             ('PREFIX pwg: <{ns}>\n'
-            'SELECT ?m ?date (SAMPLE(?summary) AS ?summary) '
-            '(SAMPLE(?location) AS ?location) (SAMPLE(?allDay) AS ?allDay) '
-            '(GROUP_CONCAT(DISTINCT ?name; SEPARATOR="|") AS ?attendees)'
-            + level_select + '\n'
-            'WHERE {{\n'
-            '  {{\n'
-            '    SELECT ?m ?date WHERE {{\n'
-            '      ?m a pwg:Meeting ; pwg:meetingDate ?date .\n'
-            '      FILTER(?date >= "{cutoff}"){start_f}{end_f}\n'
-            '    }} ORDER BY {order}(?date) LIMIT {limit}\n'
-            '  }}\n'
-            '  OPTIONAL {{ ?m pwg:meetingAttendee ?p . ?p pwg:displayName ?name }}\n'
-            '  OPTIONAL {{ ?m pwg:meetingSummary ?summary }}\n'
-            '  OPTIONAL {{ ?m pwg:meetingLocation ?location }}\n'
-            '  OPTIONAL {{ ?m pwg:meetingAllDay ?allDay }}\n'
-            + level_where +
-            '}} GROUP BY ?m ?date ORDER BY {order}(?date)').format(
+            'SELECT ?m ?date WHERE {{\n'
+            '  ?m a pwg:Meeting ; pwg:meetingDate ?date .\n'
+            '  FILTER(?date >= "{cutoff}"){start_f}{end_f}\n'
+            '}} ORDER BY {order}(?date) LIMIT {limit}').format(
                 ns=PWG_NS, cutoff=cutoff, limit=max(1, limit),
                 # Window bounds (#106c). `start` is EXCLUSIVE (the newest day
                 # the client already holds), `end` is EXCLUSIVE (the oldest).
@@ -10708,6 +10690,55 @@ def _timeline_from_graph(past_days=730, limit=200, start=None, end=None,
                          if start else ''),
                 end_f=(' FILTER(SUBSTR(STR(?date), 1, 10) < "{}")'.format(end)
                        if end else ''),
+                order='ASC' if ascending else 'DESC',
+            )
+        )
+        meeting_ids = list(dict.fromkeys(
+            r.get('m', '') for r in page_rows if r.get('m')))
+        if not meeting_ids:
+            return [], None
+
+        def _values(var, iris):
+            for iri in iris:
+                if any(c in iri for c in '<>"{}| \n\r\t'):
+                    raise ValueError('unsafe timeline subject IRI')
+            return 'VALUES ?{} {{ {} }}'.format(
+                var, ' '.join('<{}>'.format(iri) for iri in iris))
+
+        meeting_values = _values('m', meeting_ids)
+        attendee_rows = _sparql_select(
+            ('PREFIX pwg: <{ns}>\n'
+             'SELECT ?m ?pa WHERE {{ {meeting_values}\n'
+             '  ?m pwg:meetingAttendee ?pa .\n'
+             '}}').format(ns=PWG_NS, meeting_values=meeting_values)
+        )
+        attendee_ids = list(dict.fromkeys(
+            r.get('pa', '') for r in attendee_rows if r.get('pa')))
+        level_where = ''
+        if outbound:
+            level_where = (
+                '  ' + _esc(_pr.optional_level(
+                    'm', 'mpriv', subjects=meeting_ids)) + '\n'
+                '  OPTIONAL {{ ?m pwg:meetingAttendee ?pa . '
+                + _esc(_pr.optional_level(
+                    'pa', 'apriv', subjects=attendee_ids)) + ' }}\n'
+            )
+        rows = _sparql_select(
+            ('PREFIX pwg: <{ns}>\n'
+            'SELECT ?m ?date (SAMPLE(?summary) AS ?summary) '
+            '(SAMPLE(?location) AS ?location) (SAMPLE(?allDay) AS ?allDay) '
+            '(GROUP_CONCAT(DISTINCT ?name; SEPARATOR="|") AS ?attendees)'
+            + level_select + '\n'
+            'WHERE {{\n'
+            '  {meeting_values}\n'
+            '  ?m pwg:meetingDate ?date .\n'
+            '  OPTIONAL {{ ?m pwg:meetingAttendee ?p . ?p pwg:displayName ?name }}\n'
+            '  OPTIONAL {{ ?m pwg:meetingSummary ?summary }}\n'
+            '  OPTIONAL {{ ?m pwg:meetingLocation ?location }}\n'
+            '  OPTIONAL {{ ?m pwg:meetingAllDay ?allDay }}\n'
+            + level_where +
+            '}} GROUP BY ?m ?date ORDER BY {order}(?date)').format(
+                ns=PWG_NS, meeting_values=meeting_values,
                 order='ASC' if ascending else 'DESC',
             )
         )

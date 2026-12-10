@@ -181,8 +181,8 @@
 -# Physical RAM from which the chat window (32768) may be used for summaries.
 -# 23.5 not 24: the kernel reserves a little, so a 24 GB Mac reads just under 24.
 -LARGE_TIER_MIN_RAM_GB = 23.5
- 
- 
+-
+-
 -def _ram_gb():
 -    """Physical RAM in GiB, or None when it cannot be read (fails safe to the
 -    small tier)."""
@@ -198,8 +198,8 @@
 -    if ram_gb is not None and ram_gb >= LARGE_TIER_MIN_RAM_GB:
 -        return CHAT_NUM_CTX
 -    return SMALL_TIER_NUM_CTX
--
--
+ 
+ 
  def _num_ctx() -> int:
      """Context window for a summary: OSTLER_ENRICH_NUM_CTX if the operator set
 -    one, else the tier default for this machine's RAM. Ollama keys a loaded
@@ -221,7 +221,29 @@
  
  
  def ollama_generate(prompt: str, *, timeout: float = 120.0) -> str:
-@@ -428,7 +405,7 @@
+@@ -294,7 +271,20 @@
+     )
+     try:
+         with urllib.request.urlopen(req, timeout=timeout) as resp:
+-            return json.loads(resp.read()).get("response", "")
++            data = json.loads(resp.read())
++        try:
++            from _vendor.ostler_usage_journal.usage_journal import record_usage, tokens_from_ollama
++            prompt, completion = tokens_from_ollama(data if isinstance(data, dict) else {})
++            record_usage(
++                model=model,
++                input_tokens=prompt,
++                output_tokens=completion,
++                purpose="enriching",
++                session_id=f"cm041-browse-{os.getpid()}",
++            )
++        except Exception:
++            pass
++        return data.get("response", "")
+     except urllib.error.HTTPError as exc:
+         if exc.code == 404:
+             print(f"[browsing-enrich] ERROR summary model {model!r} is not installed "
+@@ -428,7 +418,7 @@
  def render_knowledge_markdown(title: str, url: str, result: Optional[dict],
                                user_tags: List[str], note: str) -> str:
      parts: List[str] = []
@@ -230,7 +252,7 @@
          parts.append("## Summary\n\n" + result["summary"])
          if result["key_points"]:
              parts.append("## Key points\n\n" + "\n".join("- " + p for p in result["key_points"]))
-@@ -443,7 +420,8 @@
+@@ -443,7 +433,8 @@
  def build_knowledge_point(*, url: str, title: str, timestamp: str, device: str,
                            visit_id: str, result: Optional[dict],
                            user_tags: List[str], note: str,
@@ -240,7 +262,7 @@
      """Return the Qdrant payload (no vector) for a Saved web page.
  
      Field names are the union the real writers and the real reader use:
-@@ -469,8 +447,8 @@
+@@ -469,8 +460,8 @@
          "content": content,
          "tags": tags,
          "user_tags": list(user_tags),
@@ -251,10 +273,11 @@
          "author": "",
          "source_url": url,
          "created": timestamp,
-@@ -552,6 +530,27 @@
+@@ -551,6 +542,27 @@
+ # ── Queue and worker ────────────────────────────────────────────────
  KIND_VISIT = "visit"
  KIND_KNOWLEDGE = "knowledge"
- 
++
 +# iOS Quick Note (CM031 payload type "quick_note"). The owner's own note, so
 +# it is levelled like the other Notes-style Knowledge sources: level 2 is the
 +# floor (the iOS app declares L1, which is raised, never lowered). L3 is the
@@ -275,11 +298,10 @@
 +        if m:
 +            return int(m.group(1))
 +    return None
-+
+ 
  SPOOL_DIR = os.environ.get(
      "OSTLER_BROWSING_QUEUE_DIR", os.path.expanduser("~/.ostler/state/browsing_queue")
- )
-@@ -559,6 +558,9 @@
+@@ -559,6 +571,9 @@
  MIN_INTERVAL_S = float(os.environ.get("OSTLER_BROWSING_SUMMARY_INTERVAL_S", "20"))
  MAX_ATTEMPTS = 3
  MAX_JOB_AGE_S = 24 * 3600
@@ -289,7 +311,7 @@
  MAX_YIELD_S = 120.0  # never wait longer than this on the lease per job
  
  
-@@ -575,6 +577,7 @@
+@@ -575,6 +590,7 @@
                   store: Callable[[dict, Optional[dict]], bool], *,
                   min_interval_s: float = MIN_INTERVAL_S, max_queue: int = MAX_QUEUE,
                   is_user_active: Callable[[], bool] = user_active,
@@ -297,7 +319,7 @@
                   sleep: Callable[[float], None] = time.sleep,
                   clock: Callable[[], float] = time.time):
          self.dir = Path(spool_dir)
-@@ -583,6 +586,10 @@
+@@ -583,6 +599,10 @@
          self.min_interval_s = min_interval_s
          self.max_queue = max_queue
          self.is_user_active = is_user_active
@@ -308,7 +330,7 @@
          self._sleep = sleep
          self._clock = clock
          self._lock = threading.Lock()
-@@ -654,9 +661,60 @@
+@@ -654,9 +674,60 @@
          if not jobs:
              return None
          # Explicit user saves first, then oldest first.
@@ -369,7 +391,7 @@
      # -- worker ------------------------------------------------------
      def _yield_to_chat(self) -> None:
          waited = 0.0
-@@ -672,7 +730,8 @@
+@@ -672,7 +743,8 @@
          if job is None:
              return False
          jid = job["id"]
@@ -379,7 +401,7 @@
              self._drop(jid)
              self.store(job_without_text(job), None)
              return True
-@@ -698,12 +757,18 @@
+@@ -698,12 +770,18 @@
                  with os.fdopen(fd, "w", encoding="utf-8") as fh:
                      json.dump(job, fh)
              return True
@@ -13276,8 +13298,11 @@
      """Historic timeline rows from the People Graph - one entry PER MEETING.
  
      The Timeline is mainly a HISTORIC view, so its primary source is the graph
-@@ -8761,9 +10666,9 @@
-     level_where = ''
+@@ -8758,38 +10663,83 @@
+     cutoff = (datetime.now(timezone.utc)
+               - timedelta(days=max(1, past_days))).strftime("%Y-%m-%d")
+     level_select = ''
+-    level_where = ''
      if outbound:
          level_select = (
 -            '(GROUP_CONCAT(DISTINCT STR(?mpriv); SEPARATOR="|") AS ?mlevels) '
@@ -13286,10 +13311,65 @@
 -            'SEPARATOR="|") AS ?alevels) '
 +            'SEPARATOR="|") AS ?alevels)'
          )
++
          # level_where is spliced into the outer .format() below, so the helper
          # SQL is brace-escaped here; the literal braces stay as they were.
-@@ -8777,19 +10682,33 @@
+         def _esc(t):
+             return t.replace('{', '{{').replace('}', '}}')
+-        level_where = (
+-            '  ' + _esc(_pr.optional_level('m', 'mpriv')) + '\n'
+-            '  OPTIONAL {{ ?m pwg:meetingAttendee ?pa . '
+-            + _esc(_pr.optional_level('pa', 'apriv')) + ' }}\n'
+-        )
      try:
++        page_rows = _sparql_select(
++            ('PREFIX pwg: <{ns}>\n'
++            'SELECT ?m ?date WHERE {{\n'
++            '  ?m a pwg:Meeting ; pwg:meetingDate ?date .\n'
++            '  FILTER(?date >= "{cutoff}"){start_f}{end_f}\n'
++            '}} ORDER BY {order}(?date) LIMIT {limit}').format(
++                ns=PWG_NS, cutoff=cutoff, limit=max(1, limit),
++                # Window bounds (#106c). `start` is EXCLUSIVE (the newest day
++                # the client already holds), `end` is EXCLUSIVE (the oldest).
++                # Both are validated YYYY-MM-DD by the handler, so they are
++                # safe to interpolate.
++                start_f=(' FILTER(SUBSTR(STR(?date), 1, 10) > "{}")'.format(start)
++                         if start else ''),
++                end_f=(' FILTER(SUBSTR(STR(?date), 1, 10) < "{}")'.format(end)
++                       if end else ''),
++                order='ASC' if ascending else 'DESC',
++            )
++        )
++        meeting_ids = list(dict.fromkeys(
++            r.get('m', '') for r in page_rows if r.get('m')))
++        if not meeting_ids:
++            return [], None
++
++        def _values(var, iris):
++            for iri in iris:
++                if any(c in iri for c in '<>"{}| \n\r\t'):
++                    raise ValueError('unsafe timeline subject IRI')
++            return 'VALUES ?{} {{ {} }}'.format(
++                var, ' '.join('<{}>'.format(iri) for iri in iris))
++
++        meeting_values = _values('m', meeting_ids)
++        attendee_rows = _sparql_select(
++            ('PREFIX pwg: <{ns}>\n'
++             'SELECT ?m ?pa WHERE {{ {meeting_values}\n'
++             '  ?m pwg:meetingAttendee ?pa .\n'
++             '}}').format(ns=PWG_NS, meeting_values=meeting_values)
++        )
++        attendee_ids = list(dict.fromkeys(
++            r.get('pa', '') for r in attendee_rows if r.get('pa')))
++        level_where = ''
++        if outbound:
++            level_where = (
++                '  ' + _esc(_pr.optional_level(
++                    'm', 'mpriv', subjects=meeting_ids)) + '\n'
++                '  OPTIONAL {{ ?m pwg:meetingAttendee ?pa . '
++                + _esc(_pr.optional_level(
++                    'pa', 'apriv', subjects=attendee_ids)) + ' }}\n'
++            )
          rows = _sparql_select(
              ('PREFIX pwg: <{ns}>\n'
 -             'SELECT ?m ?date (SAMPLE(?summary) AS ?summary) '
@@ -13310,32 +13390,20 @@
 +            '(GROUP_CONCAT(DISTINCT ?name; SEPARATOR="|") AS ?attendees)'
 +            + level_select + '\n'
 +            'WHERE {{\n'
-+            '  {{\n'
-+            '    SELECT ?m ?date WHERE {{\n'
-+            '      ?m a pwg:Meeting ; pwg:meetingDate ?date .\n'
-+            '      FILTER(?date >= "{cutoff}"){start_f}{end_f}\n'
-+            '    }} ORDER BY {order}(?date) LIMIT {limit}\n'
-+            '  }}\n'
++            '  {meeting_values}\n'
++            '  ?m pwg:meetingDate ?date .\n'
 +            '  OPTIONAL {{ ?m pwg:meetingAttendee ?p . ?p pwg:displayName ?name }}\n'
 +            '  OPTIONAL {{ ?m pwg:meetingSummary ?summary }}\n'
 +            '  OPTIONAL {{ ?m pwg:meetingLocation ?location }}\n'
 +            '  OPTIONAL {{ ?m pwg:meetingAllDay ?allDay }}\n'
 +            + level_where +
 +            '}} GROUP BY ?m ?date ORDER BY {order}(?date)').format(
-+                ns=PWG_NS, cutoff=cutoff, limit=max(1, limit),
-+                # Window bounds (#106c). `start` is EXCLUSIVE (the newest day
-+                # the client already holds), `end` is EXCLUSIVE (the oldest).
-+                # Both are validated YYYY-MM-DD by the handler, so they are
-+                # safe to interpolate.
-+                start_f=(' FILTER(SUBSTR(STR(?date), 1, 10) > "{}")'.format(start)
-+                         if start else ''),
-+                end_f=(' FILTER(SUBSTR(STR(?date), 1, 10) < "{}")'.format(end)
-+                       if end else ''),
++                ns=PWG_NS, meeting_values=meeting_values,
 +                order='ASC' if ascending else 'DESC',
              )
          )
      except Exception as exc:
-@@ -8814,17 +10733,30 @@
+@@ -8814,17 +10764,30 @@
          participants = [a for a in attendees_raw.split("|")
                          if a and not _is_nameless_name(a)]
          out.append({
@@ -13368,7 +13436,7 @@
      """Historic conversation rows for the Timeline, from Qdrant.
  
      Meetings live in Oxigraph as pwg:Meeting nodes; CONVERSATIONS do not. They
-@@ -8849,7 +10781,12 @@
+@@ -8849,7 +10812,12 @@
      rows, points, next_offset = [], [], None
      page = 256
      try:
@@ -13382,7 +13450,7 @@
              body = {
                  "limit": page,
                  "with_payload": True,
-@@ -8862,7 +10799,7 @@
+@@ -8862,7 +10830,7 @@
                  data=json.dumps(body).encode(),
                  headers={"Content-Type": "application/json"},
              )
@@ -13391,7 +13459,7 @@
                  result = json.loads(resp.read()).get("result", {}) or {}
              batch = result.get("points", []) or []
              points.extend(batch)
-@@ -8880,9 +10817,11 @@
+@@ -8880,9 +10848,11 @@
          # time (CM047/CM048 schema alignment). Accept any of them rather than
          # dropping a whole source on a field rename -- a missing date is the
          # only disqualifier, since the Timeline is ordered by it.
@@ -13405,7 +13473,7 @@
              val = payload.get(key)
              if val:
                  raw_date = str(val)
-@@ -8890,6 +10829,8 @@
+@@ -8890,6 +10860,8 @@
          date = raw_date[:10]
          if not date or date < cutoff:
              continue
@@ -13414,7 +13482,7 @@
          # The payload's own level, for the request's destination, always
          # (undeclared = unknown). owner_local sees L3/untagged labelled.
          if _pr.outbound_hidden(payload, destination=destination):
-@@ -8907,15 +10848,42 @@
+@@ -8907,15 +10879,42 @@
              # what-happened-when view; conversation content is L2+ and has its
              # own privacy-gated surfaces. A channel + counterpart is enough to
              # place the event without publishing what was said.
@@ -13436,16 +13504,16 @@
      rows.sort(key=lambda r: r["date"], reverse=True)
 -    return rows[:max(1, limit)], None
 +    return rows, None
- 
- 
++
++
 +_CHANNEL_LABELS = {
 +    "whatsapp": "WhatsApp", "imessage": "iMessage", "im": "iMessage",
 +    "sms": "Text message", "email": "Email", "mail": "Email",
 +    "call": "Call", "phone": "Call", "slack": "Slack", "telegram": "Telegram",
 +    "signal": "Signal", "spoken": "Conversation",
 +}
-+
-+
+ 
+ 
 +def _conversation_title(channel, participants):
 +    """Human title for a conversation row: channel plus who it was with."""
 +    raw = (channel or "").strip()
@@ -13459,7 +13527,7 @@
  def _timeline_photos(past_days=730, limit=200, destination=None):
      """Aggregated Photos rows for the Timeline: one row per (day, place).
  
-@@ -9002,7 +10970,52 @@
+@@ -9002,7 +11001,52 @@
      return out, None
  
  
@@ -13513,7 +13581,7 @@
      """Mainly-historic life timeline: past meetings/events + a short forward look.
  
      The Timeline is a HISTORIC view first. Its backbone is the People Graph
-@@ -9050,21 +11063,41 @@
+@@ -9050,21 +11094,41 @@
              items.append({
                  "kind": "calendar",
                  "date": e.get("start", ""),
@@ -13558,7 +13626,7 @@
      else:
          items.extend(past_rows)
  
-@@ -9076,24 +11109,48 @@
+@@ -9076,24 +11140,48 @@
      # Failure here is reported, never fatal: a broken conversation store must
      # degrade this section, not empty the whole Timeline of its meetings.
      conv_rows, conv_err = _timeline_conversations(
@@ -13615,7 +13683,7 @@
  
      # CM031 PWG Companion decodes `entries: [{type, timestamp, title,
      # subtitle, attendees}]`. Map our `items: [{kind, date, summary,
-@@ -9103,15 +11160,29 @@
+@@ -9103,15 +11191,29 @@
      entries = []
      for it in items:
          kind = it.get("kind") or ""
@@ -13650,7 +13718,7 @@
          # Attendee names come in two shapes:
          #   calendar items: list-of-dicts {name?, email?, role?}
          #   meeting items: a `participants` list-of-strings
-@@ -9126,24 +11197,36 @@
+@@ -9126,24 +11228,36 @@
                          attendee_names.append(nm)
                  elif isinstance(a, str):
                      attendee_names.append(a)
@@ -13694,10 +13762,11 @@
          "limit": limit,
          "count": len(items),
      }
-@@ -9347,28 +11430,171 @@
+@@ -9346,22 +11460,50 @@
+             "degraded": True,
              "reason": f"tidy engine unavailable: {exc}",
          }
- 
++
 +    return _contacts_diff_cached(TidyEngine)
 +
 +
@@ -13722,7 +13791,7 @@
 +_contacts_diff_lock = threading.Lock()
 +_contacts_diff_state = {"report": None, "as_of": 0.0, "building": False,
 +                        "last_error": "", "started": 0.0}
-+
+ 
 +
 +def _contacts_diff_build(engine_cls) -> None:
      engine = None
@@ -13755,10 +13824,10 @@
          if engine is not None:
              try:
                  engine.close()
-             except Exception:
+@@ -9369,6 +11511,121 @@
                  pass
-+
-+
+ 
+ 
 +def _contacts_diff_kick(engine_cls) -> None:
 +    """Start a background build unless one is running. Caller holds the lock."""
 +    if _contacts_diff_state["building"]:
@@ -13789,8 +13858,8 @@
 +    out["as_of"] = datetime.fromtimestamp(as_of, tz=timezone.utc).isoformat(timespec="seconds")
 +    out["refreshing"] = building
 +    return out
- 
- 
++
++
 +def _quarantine_quick_note(entry, reason):
 +    """Park a malformed quick note with a reason; never drop it silently.
 +    The raw point is kept (the owner's own words) in a 0600 file."""
@@ -13877,7 +13946,7 @@
  def api_ingest_ios(payload):
      """Accept a batch from the CM031 iOS companion app.
  
-@@ -9385,7 +11611,15 @@
+@@ -9385,7 +11642,15 @@
      (meetings, calendar) already keyed by date. The graph write is
      best-effort: a graph failure never fails the ingest (the JSONL spool
      is the durable record).
@@ -13893,7 +13962,7 @@
      import time
      import uuid
  
-@@ -9420,6 +11654,8 @@
+@@ -9420,6 +11685,8 @@
          except Exception as exc:  # noqa: BLE001 - never fail ingest on graph error
              health_errors.append(str(exc)[:120])
  
@@ -13902,7 +13971,7 @@
      try:
          os.makedirs(INGEST_DIR, exist_ok=True)
          batch_id = str(uuid.uuid4())
-@@ -9437,8 +11673,17 @@
+@@ -9437,8 +11704,17 @@
              "ok": True,
              "batch_id": batch_id,
              "item_count": len(batch),
@@ -13920,7 +13989,7 @@
          if health_written:
              result["health_observations"] = health_written
          if health_errors:
-@@ -9559,7 +11804,7 @@
+@@ -9559,7 +11835,7 @@
          headers={"Content-Type": "application/json"},
          method="PUT",
      )
@@ -13929,7 +13998,7 @@
  
  
  def _safari_qdrant_upsert(point_id, vector, payload):
-@@ -9584,7 +11829,7 @@
+@@ -9584,7 +11860,7 @@
          method="PUT",
      )
      try:
@@ -13938,7 +14007,7 @@
              return resp.status in (200, 202)
      except Exception:
          return False
-@@ -9626,7 +11871,15 @@
+@@ -9626,7 +11902,15 @@
      ``ostler_fda/pwg_ingest.ingest_browser_history`` but for one page
      at a time: sensitive-domain filter, Ollama embed of
      (title + host + url), Qdrant upsert into ``safari_history``.
@@ -13954,7 +14023,7 @@
      import uuid as _uuid
      import time as _time
  
-@@ -9787,7 +12040,7 @@
+@@ -9787,7 +12071,7 @@
  def _strip_tracking_url(url):
      """Drop known tracking params before the url is stored or keyed.
      url_clean.py lives beside this file (byte-identical to
@@ -13963,7 +14032,7 @@
      here = os.path.dirname(os.path.abspath(__file__))
      if here not in sys.path:
          sys.path.insert(0, here)
-@@ -9806,9 +12059,34 @@
+@@ -9806,9 +12090,34 @@
      return browsing_enrich
  
  
@@ -13998,7 +14067,7 @@
      if job.get("kind") == bn.KIND_KNOWLEDGE:
          if not text.strip():
              return None
-@@ -9835,7 +12113,11 @@
+@@ -9835,7 +12144,11 @@
              visit_id=visit_id, result=result,
              user_tags=job.get("user_tags") or [], note=job.get("note") or "",
              failure_reason=job.get("failure_reason") or "",
@@ -14010,7 +14079,7 @@
          vector = _embed_text(point["content"][:6000])
          bn.qdrant_ensure_collection(QDRANT_URL, bn.KNOWLEDGE_COLLECTION, len(vector))
          if not bn.qdrant_upsert(QDRANT_URL, bn.KNOWLEDGE_COLLECTION,
-@@ -9878,7 +12160,8 @@
+@@ -9878,7 +12191,8 @@
      with _ENRICH_QUEUE_LOCK:
          if _ENRICH_QUEUE is None:
              bn = _bn()
@@ -14020,7 +14089,7 @@
              _ENRICH_QUEUE.start()
          return _ENRICH_QUEUE
  
-@@ -9891,190 +12174,654 @@
+@@ -9891,190 +12205,654 @@
  
      An explicit user action: the text skip list does not apply, the
      sensitive-domain filter still does. The visit is stored (or reused),
@@ -14834,7 +14903,7 @@
  def _hub_check_zeroclaw():
      """Is ZeroClaw running? Uses pgrep rather than parsing ps output.
  
-@@ -10187,7 +12934,7 @@
+@@ -10187,7 +12965,7 @@
      Absence of a marker is treated as unhealthy but not an error – fresh
      installs have never synced.
      """
@@ -14843,7 +14912,7 @@
      if ts:
          return {"healthy": True, "last_refresh": ts}
      return {"healthy": False, "last_refresh": None, "error": "no refresh recorded"}
-@@ -10310,7 +13057,7 @@
+@@ -10310,7 +13088,7 @@
      except Exception:
          queue_depth = 0
  
@@ -14852,7 +14921,7 @@
  
      # Derive hub_status from service health + queue depth.
      all_healthy = all(s.get("healthy") for s in services.values())
-@@ -10437,20 +13184,54 @@
+@@ -10437,20 +13215,54 @@
  
  
  # ── Wiki hydration status endpoint (CM044 #624 Part B) ───────────────
@@ -14915,7 +14984,7 @@
      except Exception:
          return None
  
-@@ -10531,8 +13312,8 @@
+@@ -10531,8 +13343,8 @@
      never promoted to a failure, so in-progress work cannot raise
      needs_attention on its own."""
      dispatched = completed = failed = running = stalled = 0
@@ -14925,7 +14994,7 @@
      try:
          if PROCESSING_DIR.exists():
              for d in PROCESSING_DIR.iterdir():
-@@ -10643,6 +13424,23 @@
+@@ -10643,6 +13455,23 @@
          ai["done"], ai["total"] = done, total
          if total <= 0:
              ai["state"] = "pending"        # no fake spinner with total 0
@@ -14949,7 +15018,7 @@
          else:
              ai["state"] = "running"
              ai["eta_utc"] = comp.get("eta_utc")
-@@ -10687,8 +13485,20 @@
+@@ -10687,8 +13516,20 @@
      else:
          overall = "pending"
  
@@ -14970,7 +15039,7 @@
          "phases": phases,
          "generated_at": datetime.utcnow().isoformat() + "Z",
      }
-@@ -10725,7 +13535,7 @@
+@@ -10725,7 +13566,7 @@
      return pwg_privacy.provenance_verdict(raw)
  
  
@@ -14979,7 +15048,7 @@
      """Read the CM059 interest-profile artefact and return a flat, filtered,
      score-sorted list of interest records for the daemon's pwg_preferences
      tool.
-@@ -10764,14 +13574,40 @@
+@@ -10764,14 +13605,40 @@
      if not isinstance(interests, list):
          interests = []
  
@@ -15024,7 +15093,7 @@
              visible.append(it)
      interests = visible
  
-@@ -10815,14 +13651,64 @@
+@@ -10815,14 +13682,64 @@
              "Accept": "application/sparql-results+json",
          },
      )
@@ -15090,7 +15159,7 @@
      from the derived named graph, built through the CM019 producer builder
      (vendored verbatim in derived_preferences.py beside this file).
  
-@@ -10847,8 +13733,165 @@
+@@ -10847,8 +13764,165 @@
      reader = _dp.DerivedGraphReader(_sparql_select_unscoped, destination=destination)
      return _dp.build_derived_preferences_response(
          reader, USER_ID, limit=limit, min_confidence=min_confidence, tier=tier)
@@ -15256,7 +15325,7 @@
  def _is_loopback_client(client_address):
      """True when the HTTP peer is this Mac's loopback (127.0.0.0/8 or ::1)."""
      import ipaddress
-@@ -10861,7 +13904,7 @@
+@@ -10861,7 +13935,7 @@
  
  class Handler(BaseHTTPRequestHandler):
      # Destination of the current request (Archie, 2026-11-17). Undeclared or
@@ -15265,7 +15334,7 @@
      _destination = pwg_privacy.DEFAULT_DESTINATION
  
      def log_message(self, format, *args):
-@@ -10886,6 +13929,10 @@
+@@ -10886,6 +13960,10 @@
          if dest == pwg_privacy.OWNER_LOCAL and not _is_loopback_client(self.client_address):
              dest = pwg_privacy.DEFAULT_DESTINATION
          self._destination = dest
@@ -15276,7 +15345,7 @@
  
      # ── Security guards (v1.0.10 lockdown) ───────────────────────────────
      def _send_guard_error(self, code, message):
-@@ -10998,6 +14045,7 @@
+@@ -10998,6 +14076,7 @@
              self.send_header("Access-Control-Allow-Origin", origin)
              self.send_header("Vary", "Origin")
  
@@ -15284,7 +15353,7 @@
      def do_OPTIONS(self):
          # Preflight support for the hydration route (browsers may send it
          # if a custom header ever creeps into the fetch). Other paths get
-@@ -11042,6 +14090,7 @@
+@@ -11042,6 +14121,7 @@
      def _is_post_only_path(cls, path):
          return path in cls._POST_ONLY_PATHS or bool(cls._FORGET_PATH_RE.match(path))
  
@@ -15292,7 +15361,7 @@
      def do_GET(self):
          parsed = urlparse(self.path)
          if parsed.path in self._VERSIONED_TO_LEGACY:
-@@ -11106,8 +14155,8 @@
+@@ -11106,8 +14186,8 @@
              if parsed.path == "/calendar/today":
                  days = 1
  
@@ -15303,7 +15372,7 @@
              self.send_header("Content-Type", "application/json")
              self.end_headers()
              self.wfile.write(json.dumps(result, indent=2).encode())
-@@ -11116,12 +14165,23 @@
+@@ -11116,12 +14196,23 @@
          if parsed.path == "/people":
              params = parse_qs(parsed.query)
              sort = params.get("sort", [None])[0]
@@ -15328,7 +15397,7 @@
              self.send_header("Content-Type", "application/json")
              self.end_headers()
              self.wfile.write(json.dumps(result, indent=2).encode())
-@@ -11283,19 +14343,33 @@
+@@ -11283,19 +14374,33 @@
                  self.wfile.write(json.dumps(err).encode())
                  return
              try:
@@ -15364,7 +15433,7 @@
          if parsed.path == "/api/v1/suggestions":
              try:
                  result = api_suggestions()
-@@ -11345,6 +14419,11 @@
+@@ -11345,6 +14450,11 @@
                  past_days, err = _safe_int(params, "past_days", 730)
              if not err:
                  limit, err = _safe_int(params, "limit", 200)
@@ -15376,7 +15445,7 @@
              if err:
                  self.send_response(400)
                  self.send_header("Content-Type", "application/json")
-@@ -11355,10 +14434,15 @@
+@@ -11355,10 +14465,15 @@
                  outbound = (params.get("outbound") or [""])[0].strip().lower() in (
                      "1", "true", "yes")
                  result = api_timeline(days=days, past_days=past_days,
@@ -15394,7 +15463,7 @@
                            "degraded": True, "reason": str(exc), "error": str(exc)}
              self.send_response(200)
              self.send_header("Content-Type", "application/json")
-@@ -11463,14 +14547,6 @@
+@@ -11463,14 +14578,6 @@
              self.wfile.write(json.dumps(result, indent=2).encode())
              return
  
@@ -15409,7 +15478,7 @@
          if parsed.path == "/api/v1/memory":
              try:
                  result = api_memory_list(destination=self._destination)
-@@ -11613,7 +14689,8 @@
+@@ -11613,7 +14720,8 @@
              query = params.get("q", [None])[0]
              try:
                  result, status = decisions_list(
@@ -15419,7 +15488,7 @@
                  )
              except Exception as exc:
                  result, status = {
-@@ -11664,7 +14741,8 @@
+@@ -11664,7 +14772,8 @@
                  return
              query = params.get("q", [None])[0]
              try:
@@ -15429,7 +15498,7 @@
              except Exception as exc:
                  result, status = {
                      "topics": [], "count": 0, "degraded": True,
-@@ -11709,7 +14787,7 @@
+@@ -11709,7 +14818,7 @@
          # GET /api/v1/reply-debt?limit=N&threshold_hours=F&lookback_days=N&include_group=0|1
          # The daily-brief headline: "you owe a reply to N people". Read-only;
          # degrades to {count:0, debts:[], degraded:true} when the CM048
@@ -15438,7 +15507,7 @@
          # rather than going red. (CM048 reply-debt detector, JTBD#1.)
          if parsed.path == "/api/v1/reply-debt":
              params = parse_qs(parsed.query)
-@@ -11745,6 +14823,31 @@
+@@ -11745,6 +14854,31 @@
                      "reason": f"reply_debt_failed: {str(exc)[:200]}",
                  }, 200
              self.send_response(status)
@@ -15470,7 +15539,7 @@
              self.send_header("Content-Type", "application/json")
              self.end_headers()
              self.wfile.write(json.dumps(result, indent=2).encode())
-@@ -11872,11 +14975,15 @@
+@@ -11872,11 +15006,15 @@
              domain = domain_vals[0].strip() if domain_vals else None
              polarity_vals = params.get("polarity") or []
              polarity = polarity_vals[0].strip() if polarity_vals else None
@@ -15487,7 +15556,7 @@
                      polarity=polarity or None,
                  )
              except Exception as exc:
-@@ -11886,7 +14993,25 @@
+@@ -11886,7 +15024,25 @@
                      "degraded": True,
                      "reason": str(exc)[:200],
                  }
@@ -15514,7 +15583,7 @@
              self.send_header("Content-Type", "application/json")
              self.end_headers()
              self.wfile.write(json.dumps(result, indent=2).encode())
-@@ -11923,6 +15048,8 @@
+@@ -11923,6 +15079,8 @@
              "/email?q=is:unread": "Gmail query (default: unread)",
              "/api/v1/email/recent?hours=24&limit=20": "Recent emails (subject + snippet only)",
              "/api/v1/suggestions": "Composite: birthdays + stale contacts + recent meetings",
@@ -15523,7 +15592,7 @@
              "/api/v1/timeline?days=7": "Merged calendar + meetings timeline",
              "/api/v1/contacts/diff": "Tidy Contacts report (read-only hygiene findings)",
              "/api/v1/meeting/upcoming?within_minutes=120": "Enriched pre-meeting briefs for events starting within the window",
-@@ -11944,6 +15071,7 @@
+@@ -11944,6 +15102,7 @@
              "/health": "Health check (pass ?detailed=1 for dependency checks)",
          }}).encode())
  
@@ -15531,7 +15600,7 @@
      def do_POST(self):
          parsed = urlparse(self.path)
          self._declare_destination(parsed)
-@@ -11973,10 +15101,53 @@
+@@ -11973,10 +15132,53 @@
                  self.end_headers()
                  self.wfile.write(json.dumps({"error": "Body too large (max 65536 bytes)"}).encode())
                  return
@@ -15586,7 +15655,7 @@
              self.send_response(status)
              self.send_header("Content-Type", "application/json")
              self.end_headers()
-@@ -12027,6 +15198,21 @@
+@@ -12027,6 +15229,21 @@
              self.wfile.write(json.dumps({"error": f"Body read failed: {exc}"}).encode())
              return
  
@@ -15608,7 +15677,7 @@
          # Route: POST /api/v1/people/{slug}/suppress-suggestions
          # Owner-settable do-not-suggest flag ("mark as deceased" / "stop
          # suggesting"). Body: {"suppressed": bool, "reason": str}.
-@@ -12110,6 +15296,22 @@
+@@ -12110,6 +15327,22 @@
              self.wfile.write(json.dumps(result, indent=2).encode())
              return
  
@@ -15631,7 +15700,7 @@
          # Live browsing capture from the Safari / Chrome extension
          # (HR015 #180). Behind the Doctor proxy's paired-bearer wall
          # (proxy.py DEFAULT_PROXY_PATHS includes /api/safari/ingest).
-@@ -12173,28 +15375,6 @@
+@@ -12173,28 +15406,6 @@
              self.wfile.write(json.dumps(result, indent=2).encode())
              return
  
@@ -15660,7 +15729,7 @@
          # Memory tab correction: POST /api/v1/memory/correct/{fact_id}.
          # Body is {"newValue": "..."} or {"forget": true}. The fact_id
          # is the URI suffix (or the full URI) returned by
-@@ -12276,9 +15456,12 @@
+@@ -12276,9 +15487,12 @@
      # 100.x private IP; setting OSTLER_API_BIND="0.0.0.0" enables direct
      # LAN exposure for dev or for users who don't want Tailscale.
      BIND_HOST = os.environ.get("OSTLER_API_BIND", "127.0.0.1")
@@ -15674,7 +15743,7 @@
      # Service-token auth posture (v1.0.10 lockdown). Loud so a missing token
      # is never silent: without it, every non-public endpoint fails closed
      # (401). There is no environment escape hatch.
-@@ -12307,15 +15490,48 @@
+@@ -12307,15 +15521,48 @@
              file=sys.stderr,
              flush=True,
          )

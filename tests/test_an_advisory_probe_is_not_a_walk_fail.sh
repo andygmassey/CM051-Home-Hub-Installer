@@ -54,14 +54,18 @@ EOT
 }
 _suite() { # dir, then name:kind ...
     local d="$1"; shift
-    rm -rf "$d"; mkdir -p "$d/probes" "$d/lib"
+    rm -rf "$d"; mkdir -p "$d/probes" "$d/lib" "$d/fixtures"
     cp "$RUNNER" "$d/run_box_walk.sh"; cp "$LIB"/*.sh "$d/lib/"
+    cp "$REPO_ROOT/scripts/box_walk_probes/seed_oracle_setup.py" "$d/seed_oracle_setup.py"
+    cp -R "$REPO_ROOT/scripts/box_walk_probes/fixtures/seed_oracle" "$d/fixtures/seed_oracle"
     printf '# register\n' > "$d/console_only_probes.tsv"
     local s; for s in "$@"; do _probe "$d" "${s%%:*}" "${s##*:}"; done
 }
 _run() { # dir, log, scope-file ; echoes rc
     local rc=0
-    ( cd "$1" && OSTLER_PROMOTE_SCOPE_FILE="$3" /bin/bash ./run_box_walk.sh ) > "$2" 2>&1 || rc=$?
+    ( cd "$1" && OSTLER_SEED_DIR="$REPO_ROOT/scripts/box_walk_probes/fixtures/seed_oracle/payload" \
+        OSTLER_SEED_ORACLE_SCRATCH="$1/scratch" \
+        OSTLER_PROMOTE_SCOPE_FILE="$3" /bin/bash ./run_box_walk.sh ) > "$2" 2>&1 || rc=$?
     echo "$rc"
 }
 num() { awk -v k="$2" '$1==k && NF==2 && $2 ~ /^[0-9]+$/ {print $2; exit}' "$1"; }

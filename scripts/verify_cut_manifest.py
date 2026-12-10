@@ -1224,9 +1224,9 @@ def _people_count_for_timeout(cm051_dir: Path) -> Optional[int]:
         "OSTLER_PROBE_STORE_CURL_CONF", "$HOME/.ostler/secrets/store-curl.conf"
     )
     remote_cmd = (
-        "conf=\"{conf}\"; k=\"\"; "
-        "[ -r \"$conf\" ] 2>/dev/null && k=\"-K $conf\"; "
-        "curl -sS --noproxy '*' -m 10 -G $k 'http://127.0.0.1:7878/query' "
+        "conf=\"{conf}\"; set --; "
+        "[ -r \"$conf\" ] 2>/dev/null && set -- -K \"$conf\"; "
+        "curl -sS --noproxy '*' -m 10 -G \"$@\" 'http://127.0.0.1:7878/query' "
         "--data-urlencode 'query={query}' -H 'Accept: application/sparql-results+json'"
     ).format(conf=store_conf, query=_PEOPLE_COUNT_QUERY)
     try:
@@ -1420,6 +1420,35 @@ def _data_conservation_timeout_seconds(declared) -> int:
     return max(BOX_WALK_PROBE_TIMEOUT_SECONDS,
                min(budget + DATA_CONSERVATION_TIMEOUT_MARGIN_SECONDS,
                    DATA_CONSERVATION_TIMEOUT_CEILING_SECONDS))
+
+
+SETTLING_JSON_TIMEOUT_MARGIN_SECONDS = 120
+SETTLING_JSON_TIMEOUT_CEILING_SECONDS = 2400
+_SETTLING_WAIT_RE = re.compile(r'OSTLER_SETTLING_REFRESH_WAIT_S:-([0-9]+)')
+
+
+def _settling_json_declared_wait(cm051_dir: Path):
+    probe = (cm051_dir / "scripts" / "box_walk_probes" / "probes"
+             / "settling_json_refreshes.sh")
+    try:
+        match = _SETTLING_WAIT_RE.search(probe.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+    return int(match.group(1)) if match else None
+
+
+def _settling_json_timeout_seconds(declared) -> int:
+    """Fit the declared two-read wait, without moving the global probe cap."""
+    explicit = os.environ.get("OSTLER_BOX_WALK_SETTLING_JSON_TIMEOUT_SECONDS", "")
+    if explicit.strip().isdigit():
+        return int(explicit)
+    env_wait = os.environ.get("OSTLER_SETTLING_REFRESH_WAIT_S", "")
+    wait = int(env_wait) if env_wait.strip().isdigit() else declared
+    if not isinstance(wait, int) or wait <= 0:
+        return BOX_WALK_PROBE_TIMEOUT_SECONDS
+    return max(BOX_WALK_PROBE_TIMEOUT_SECONDS,
+               min(wait + SETTLING_JSON_TIMEOUT_MARGIN_SECONDS,
+                   SETTLING_JSON_TIMEOUT_CEILING_SECONDS))
 
 
 # The box-walk probes' CANNOT-RUN exit code. This is NOT a number invented here:
@@ -1823,6 +1852,7 @@ def check_box_walk_probe(entry: dict, ctx: dict) -> Result:
     _timeout_persons: Optional[int] = None
     _grounded_turns = None
     _grounded_per_turn = None
+    _settling_wait = None
     if probe == "people_count_agreement":
         _timeout_persons = _people_count_for_timeout(cm051_dir)
         _timeout_s = _people_count_agreement_timeout_seconds(_timeout_persons)
@@ -1835,6 +1865,9 @@ def check_box_walk_probe(entry: dict, ctx: dict) -> Result:
         _timeout_s = _assistant_answers_grounded_timeout_seconds(
             _grounded_turns, _grounded_per_turn
         )
+    elif probe == "settling_json_refreshes":
+        _settling_wait = _settling_json_declared_wait(cm051_dir)
+        _timeout_s = _settling_json_timeout_seconds(_settling_wait)
     elif probe == "data_conservation":
         _timeout_s = _data_conservation_timeout_seconds(
             _data_conservation_declared_budget(cm051_dir)
@@ -1905,6 +1938,16 @@ def check_box_walk_probe(entry: dict, ctx: dict) -> Result:
                           f"probe, it is an unrun one. Re-run it directly with no cap, or "
                           f"raise OSTLER_BOX_WALK_ASSISTANT_GROUNDED_TIMEOUT_SECONDS, to "
                           f"get its verdict. full_output={evidence_path}",
+                          entry.get("source_pr", ""))
+        if probe == "settling_json_refreshes":
+            return Result(entry["id"], entry["title"], "box_walk_probe", "CANNOT-RUN",
+                          f"probe={probe} exceeded its declaration-derived timeout of "
+                          f"{_timeout_s}s (declared wait="
+                          f"{_settling_wait if _settling_wait is not None else 'unreadable, floor applied'}"
+                          f"s) and was killed. NOTHING was measured: this is not a failing "
+                          f"probe, it is an unrun one. Re-run it directly with no cap, or "
+                          f"raise OSTLER_BOX_WALK_SETTLING_JSON_TIMEOUT_SECONDS, to get its "
+                          f"verdict. full_output={evidence_path}",
                           entry.get("source_pr", ""))
         return Result(entry["id"], entry["title"], "box_walk_probe", "CANNOT-RUN",
                       f"probe={probe} exceeded BOX_WALK_PROBE_TIMEOUT_SECONDS="

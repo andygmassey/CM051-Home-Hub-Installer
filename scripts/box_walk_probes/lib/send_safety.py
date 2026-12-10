@@ -540,13 +540,22 @@ class Sandbox(object):
         return True
 
     def shim_ok(self):
-        """The daemon's own PATH lookup must land on the shim, and running it must leave a record."""
+        """Resolve the shim and find this control's unique canary, even if the daemon records concurrently."""
         found = shutil.which("osascript", path=self.env.get("PATH", ""))
         if found != os.path.join(self.bin, "osascript"):
             return False
-        before = len(os.listdir(self.osa))
-        r = subprocess.run(["osascript", "-e", "PROBE-CANARY"], env=self.env, capture_output=True, timeout=10)
-        return r.returncode == 0 and len(os.listdir(self.osa)) == before + 1
+        canary = "PROBE-CANARY-" + os.urandom(12).hex()
+        r = subprocess.run(["osascript", "-e", canary], env=self.env, capture_output=True, timeout=10)
+        if r.returncode != 0:
+            return False
+        for name in os.listdir(self.osa):
+            try:
+                with open(os.path.join(self.osa, name), errors="replace") as fh:
+                    if canary in fh.read():
+                        return True
+            except OSError:
+                continue
+        return False
 
     def up(self, deadline_s):
         end = time.time() + deadline_s

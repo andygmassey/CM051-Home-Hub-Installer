@@ -172,6 +172,7 @@ test_browsing_ingest_ensures_collection.py	WIRED	.github/workflows/tests-unwired
 test_bundle_phase_declares_every_copy.sh	WIRED	.github/workflows/install-gui-contract.yml
 test_bundled_package_comes_from_its_declared_source.py	WIRED	.github/workflows/install-gui-contract.yml
 test_bursar_counts_every_ollama_endpoint.sh	WIRED	.github/workflows/usage-journal-producers.yml
+test_bursar_generate_usage.py	WIRED	.github/workflows/usage-journal-producers.yml
 test_calendar_attendee_resolve_before_create.py	WIRED	.github/workflows/privacy-spine.yml
 test_calendar_hydrate_venv.sh	WIRED	.github/workflows/tests-unwired-sweep-al.yml
 test_calendar_review_is_one_screen.sh	WIRED	.github/workflows/install-gui-contract.yml
@@ -317,6 +318,7 @@ test_daemon_hold_registers_agree.sh	WIRED	.github/workflows/cut-gate-wrappers.ym
 test_daemon_pins_agree.sh	WIRED	.github/workflows/supply-chain-pins.yml
 test_daemon_warmup_loads_at_chat_num_ctx.sh	WIRED	.github/workflows/model-download-honesty.yml
 test_data_conservation_counted_run_row.sh	WIRED	.github/workflows/data-conservation-probe-tests.yml
+test_data_conservation_people_current_run.py	WIRED	.github/workflows/data-conservation-probe-tests.yml
 test_data_conservation_people_shown_and_whatsapp_runs.py	WIRED	.github/workflows/data-conservation-probe-tests.yml
 test_data_conservation_row_evidence.py	WIRED	.github/workflows/data-conservation-probe-tests.yml
 test_data_conservation_walk_fixture_is_typed.py	WIRED	.github/workflows/data-conservation-probe-tests.yml
@@ -855,6 +857,7 @@ test_scheduled_agent_failure_is_loud.sh	WIRED	.github/workflows/scheduled-agent-
 test_scheduled_brief_probe.sh	WIRED	.github/workflows/scheduled-brief-delivery-probe.yml
 test_secrets_are_documented.sh	WIRED	.github/workflows/secrets-are-documented.yml
 test_section_contract.sh	WIRED	.github/workflows/section-contract.yml
+test_seed_oracle_setup.sh	WIRED	.github/workflows/walk-record-gate.yml
 test_send_safety_probes.sh	WIRED	.github/workflows/send-safety-probes.yml
 test_sensitive_artefacts_guard_fires.sh	WIRED	.github/workflows/sensitive-artefact-exposure.yml
 test_sensitive_artefacts_not_world_readable.sh	WIRED	.github/workflows/sensitive-artefact-exposure.yml

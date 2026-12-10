@@ -481,6 +481,41 @@ def shown_source_sum(facts, coll):
     return sum(vals) if vals else None
 
 
+def collect_preference_counts(facts, meta):
+    """Read CM044's counts-only census only when it describes the same stored
+    population as the independent Qdrant read. Stale or partial data is not an
+    exclusion measurement."""
+    path = os.path.join(WIKI_DIR, "Preferences", "_preference_counts.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        meta["preference_counts"] = "absent or unreadable"
+        return
+    if not isinstance(data, dict) or data.get("schema") != 1 or data.get("complete") is not True:
+        meta["preference_counts"] = "unmeasured"
+        return
+    groups = data.get("groups")
+    if not isinstance(groups, dict) or facts.get("q.preferences.total") != data.get("total"):
+        meta["preference_counts"] = "stale total"
+        return
+    for key, group in groups.items():
+        if not isinstance(group, dict) or facts.get("q.preferences." + key) != group.get("stored"):
+            meta["preference_counts"] = "stale group: " + str(key)
+            return
+    for key, group in groups.items():
+        denied = group.get("denied")
+        reasons = group.get("reasons")
+        if not isinstance(denied, int) or not isinstance(reasons, dict):
+            meta["preference_counts"] = "malformed group"
+            return
+        facts["w.denied.preferences." + key] = denied
+        for reason, count in reasons.items():
+            if isinstance(count, int):
+                facts["w.denied_reason.preferences.%s|%s" % (reason, key)] = count
+    meta["preference_counts"] = "converged"
+
+
 def collect_qdrant(facts, meta, hdr, corpus):
     noise = load_noise_reason(meta)
     for coll, (keys, pairs, disp) in COLLECTION_SPEC.items():
@@ -754,6 +789,144 @@ def collect_state(facts, meta):
             facts["w.pages.%s" % sub] = sum(1 for x in os.listdir(dp) if x.endswith(".md") and x != "index.md")
 
 
+PEOPLE_COUNTS_SCHEMA = 1
+PEOPLE_COUNTS_SKIP = ("empty_profile", "org_as_person", "junk_single_token")
+PEOPLE_COUNTS_MERGE = ("graph_merged_into", "fold_people", "graph_merged_into_non_person")
+# The e13 owner-employer compile took 590s. Allow one compile plus a bounded
+# margin, then withhold an identity comparison whose graph and wiki moved apart.
+PEOPLE_COUNTS_LAG_WAIT_S = int(os.environ.get("OSTLER_PEOPLE_COUNTS_LAG_WAIT_S", "900"))
+# Vector lag is BOUNDED: a Qdrant people count still short of the graph after this
+# wait is CANNOT-RUN (q.people.total is WITHHELD), never PASS.
+PEOPLE_LAG_WAIT_S = int(os.environ.get("OSTLER_PEOPLE_LAG_WAIT_S", "120"))
+
+
+def collect_people_counts(facts, meta):
+    """The PRODUCT's per-reason counts (CM044 compiler/people_counts.py), written next
+    to the wiki. The probe reads them and never infers a skip or a merge. Absent,
+    unreadable or wrong-schema gives no facts, so the rows are NOT-MEASURED."""
+    for key in list(facts):
+        if key.startswith("cnt."):
+            facts.pop(key, None)
+    path = os.path.join(WIKI_DIR, "People", "_people_counts.json")
+    if not os.path.isfile(path):
+        meta["people_counts"] = "absent"
+        return
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        meta["people_counts"] = "unreadable"
+        return
+    if not isinstance(d, dict) or d.get("schema") != PEOPLE_COUNTS_SCHEMA:
+        meta["people_counts"] = "schema"
+        return
+    meta["people_counts"] = "ok"
+    if isinstance(d.get("loaded"), int):
+        facts["cnt.loaded"] = d["loaded"]
+    if isinstance(d.get("rendered"), int):
+        facts["cnt.rendered"] = d["rendered"]
+    for r in PEOPLE_COUNTS_SKIP:
+        v = (d.get("skipped") or {}).get(r)
+        if isinstance(v, int):
+            facts["cnt.skip.%s" % r] = v
+    for m in PEOPLE_COUNTS_MERGE:
+        v = (d.get("merged") or {}).get(m)
+        if isinstance(v, int):
+            facts["cnt.merged.%s" % m] = v
+
+
+def collect_people_identities(facts, meta, hdr):
+    """Admit the identity comparison only when the live graph and the wiki's
+    product-written counts describe the same bounded snapshot."""
+    import time
+    deadline = time.time() + PEOPLE_COUNTS_LAG_WAIT_S
+    while True:
+        graph = facts.get("g.person.identities")
+        loaded = facts.get("cnt.loaded")
+        folded = facts.get("cnt.merged.fold_people")
+        if all(isinstance(v, int) for v in (graph, loaded, folded)) and loaded + folded == graph:
+            facts["cnt.identities.loaded"] = loaded
+            meta["people_identities"] = "converged"
+            return
+        if time.time() >= deadline:
+            break
+        time.sleep(min(15.0, max(1.0, deadline - time.time())))
+        collect_people_graph(facts, meta, hdr)
+        collect_people_counts(facts, meta)
+    facts.pop("cnt.identities.loaded", None)
+    meta["people_identities"] = "not converged after %ds" % PEOPLE_COUNTS_LAG_WAIT_S
+
+
+def collect_people_graph(facts, meta, hdr):
+    """Persons with a displayName (the loader's own requirement), and mergedInto
+    triples whose target is a Person."""
+    n = _sparql("SELECT (COUNT(DISTINCT ?p) AS ?n) WHERE { ?p a <%sPerson> ; <%sdisplayName> ?dn }" % (P_NS, P_NS), hdr)
+    if n:
+        facts["g.person.named"] = int(n[0]["n"]["value"])
+    # (e) IN = DISTINCT live identities: named Persons that are NOT merged away.
+    # Overlapping hydrate sources are not summed; a merged-away node is one identity, not two.
+    i = _sparql("SELECT (COUNT(DISTINCT ?p) AS ?n) WHERE { ?p a <%sPerson> ; <%sdisplayName> ?dn . "
+                "FILTER NOT EXISTS { ?p <%smergedInto> ?t } }" % (P_NS, P_NS, P_NS), hdr)
+    if i:
+        facts["g.person.identities"] = int(i[0]["n"]["value"])
+    t = _sparql("SELECT (COUNT(DISTINCT ?s) AS ?n) WHERE { ?s <%smergedInto> ?t . ?t a <%sPerson> }" % (P_NS, P_NS), hdr)
+    if t:
+        facts["g.mergedinto.person_targets"] = int(t[0]["n"]["value"])
+    # The non-Person targets (measured: all pwg:RetiredPerson), declared apart by the product.
+    u = _sparql("SELECT (COUNT(DISTINCT ?s) AS ?n) WHERE { ?s <%smergedInto> ?t . FILTER NOT EXISTS { ?t a <%sPerson> } }" % (P_NS, P_NS), hdr)
+    if u:
+        facts["g.mergedinto.non_person_targets"] = int(u[0]["n"]["value"])
+
+
+def _qdrant_points(coll, hdr):
+    code, js = _http("%s/collections/%s" % (QDRANT, coll), headers=hdr)
+    if code == 404:
+        return 0
+    if code != 200 or not js:
+        return None
+    return int(js["result"]["points_count"])
+
+
+def _read_people_index():
+    path = os.environ.get("OSTLER_PEOPLE_INDEX_STATE") or os.path.join(
+        HOME, ".ostler", "state", "people-index.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def collect_people_vectors(facts, meta, hdr):
+    """Use the shipped writer's eligible total less its measured backlog as the
+    expected Qdrant count. Named graph people deliberately excluded by the writer are not a
+    vector backlog. Any moving or unreadable pair is withheld at the bound."""
+    import time
+    deadline = time.time() + PEOPLE_LAG_WAIT_S
+    while True:
+        state = _read_people_index()
+        total = state.get("total")
+        backlog = state.get("backlog")
+        valid = (state.get("phase") == "done"
+                 and all(isinstance(v, int) and not isinstance(v, bool) and v >= 0
+                         for v in (total, backlog))
+                 and backlog <= total)
+        have = _qdrant_points("people", hdr)
+        if valid and have is not None and have == total - backlog:
+            facts["people_index.total"] = total
+            facts["people_index.backlog"] = backlog
+            facts["q.people.total"] = have
+            meta["people_vectors"] = "converged"
+            return
+        if time.time() >= deadline:
+            break
+        time.sleep(min(15.0, max(1.0, deadline - time.time())))
+    for key in ("people_index.total", "people_index.backlog", "q.people.total"):
+        facts.pop(key, None)
+    meta["people_vectors"] = "not converged after %ds" % PEOPLE_LAG_WAIT_S
+
+
 def collect_doctor(facts, meta, hdr):
     """SHOWN at the Doctor: GET /api/v1/sources (item_count, last_run_count)."""
     code, js = _http("http://127.0.0.1:8089/api/v1/sources", headers=hdr, timeout=15)
@@ -882,7 +1055,12 @@ def collect():
         facts["w.corpus_chars"] = len(corpus)       # the control: the wiki WAS read
     collect_logs(facts, meta)
     collect_qdrant(facts, meta, hdr, corpus)
+    collect_preference_counts(facts, meta)
     collect_oxigraph(facts, meta, hdr)
+    collect_people_graph(facts, meta, hdr)
+    collect_people_counts(facts, meta)
+    collect_people_identities(facts, meta, hdr)
+    collect_people_vectors(facts, meta, hdr)
     collect_wiki(facts, meta)
     collect_state(facts, meta)
     collect_ingest_logs(facts, meta)
@@ -921,6 +1099,75 @@ def _mini_facts():
             "log.apple": 70, "q.p.a": 70, "w.shown.p.a": 70,
             "log.cal": 12, "q.c": 12, "w.shown.c": 10,
             "log.m": 50, "q.m": 47, "w.shown.m": 47}
+
+
+def _people_selftest(fails):
+    """The people rows, SHIPPED in expected.json, run against facts that the
+    product's counts file would produce. Control must be clean; each mutant must
+    produce its named failure; a missing vector count must be NOT-MEASURED."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    shipped = json.load(open(os.path.join(here, "..", "fixtures", "data_conservation", "expected.json"),
+                             encoding="utf-8"))
+    rows = [r for r in shipped["profiles"]["chain"]["rows"] if str(r.get("id", "")).startswith("people/")]
+    if sorted(r["id"] for r in rows) != ["people/declared-merges", "people/identities", "people/non-person-merges", "people/shown", "people/vectors"]:
+        fails.append("shipped chain profile does not carry the five people rows: %s" % [r.get("id") for r in rows])
+        return
+    base = {
+        "g.person.named": 100, "g.person.identities": 100, "cnt.merged.fold_people": 5,
+        "people_index.total": 100, "people_index.backlog": 0,
+        "cnt.merged.graph_merged_into": 3, "g.mergedinto.person_targets": 3,
+        "cnt.merged.graph_merged_into_non_person": 5, "g.mergedinto.non_person_targets": 5,
+        "cnt.loaded": 95, "cnt.identities.loaded": 95,
+        "cnt.skip.empty_profile": 3, "cnt.skip.org_as_person": 2, "cnt.skip.junk_single_token": 0,
+        "w.pages.People": 90, "q.people.total": 100,
+    }
+
+    def run(facts):
+        res, _ = adjudicate({"rows": rows}, facts)
+        return {r["id"]: r["verdict"] for r in res}
+
+    v = run(dict(base))
+    bad = {k: x for k, x in v.items() if x in ("LOST", "INFLATED", "NOT-MEASURED")}
+    if bad:
+        fails.append("people CONTROL not clean: %s" % bad)
+
+    # (a) a skip happened and was NOT counted: rendered pages fall short of loaded less the counted skips.
+    f = dict(base); f["cnt.skip.empty_profile"] = 0; f["cnt.skip.org_as_person"] = 0
+    v = run(f)
+    if v.get("people/shown") != "LOST":
+        fails.append("MUTANT (a) hidden skip did not FAIL people/shown: %s" % v)
+    # (b) a declared merge with no pwg:mergedInto triple pointing at a Person.
+    f = dict(base); f["g.mergedinto.person_targets"] = 2
+    v = run(f)
+    if v.get("people/declared-merges") != "LOST":
+        fails.append("MUTANT (b) declared merge with no triple did not FAIL people/declared-merges: %s" % v)
+    # (c) a planted loss: 5 identities vanish between the graph and the renderer, none declared.
+    f = dict(base); f["cnt.identities.loaded"] = 90
+    v = run(f)
+    if v.get("people/identities") != "LOST":
+        fails.append("MUTANT (c) planted loss did not FAIL people/identities: %s" % v)
+    # (d) vector lag: the Qdrant count is withheld after the bounded wait -> NOT-MEASURED, never PASS.
+    f = dict(base); del f["q.people.total"]
+    v = run(f)
+    if v.get("people/vectors") != "NOT-MEASURED":
+        fails.append("vector lag did not give NOT-MEASURED (CANNOT-RUN): %s" % v)
+    # (f) a declared non-Person merge with no triple behind it (the store holds 4 of 5).
+    f = dict(base); f["g.mergedinto.non_person_targets"] = 4
+    v = run(f)
+    if v.get("people/non-person-merges") != "LOST":
+        fails.append("MUTANT (f) declared non-Person merge with no triple did not FAIL: %s" % v)
+    # (g) IN counts DISTINCT live identities. Mutant: merged-away nodes counted as a
+    #     second identity (101 where 100 are live). The 5 folded records must not reappear
+    #     as IN: 101 - 5 folded = 96 expected from 95 loaded, so the row must be LOST.
+    f = dict(base); f["g.person.identities"] = 101
+    v = run(f)
+    if v.get("people/identities") != "LOST":
+        fails.append("MUTANT (g) merged-away counted as a second identity did not FAIL people/identities: %s" % v)
+    # (e) the counts file absent: no product facts, so identities/shown are NOT-MEASURED.
+    f = {k: x for k, x in base.items() if not k.startswith("cnt.")}
+    v = run(f)
+    if v.get("people/shown") != "NOT-MEASURED" or v.get("people/identities") != "NOT-MEASURED":
+        fails.append("absent counts file did not give NOT-MEASURED: %s" % v)
 
 
 def selftest():
@@ -1102,6 +1349,7 @@ def selftest():
     if overall(r11, c11)[1] != 78:
         fails.append("all IN zero (and stored zero) did not CANNOT-RUN")
 
+    _people_selftest(fails)
     # 11. NODES, NOT ROWS (CB136-DATA-CONSERVATION-BOOKS-INFLATION). The Oxigraph stage
     #     must count distinct nodes. A node with two pwg:subject values is ONE item:
     #     34 nodes in the store must read 34, not 35 solution rows. Run the REAL
