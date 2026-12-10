@@ -22284,7 +22284,7 @@ services:
   #     AND the Obsidian vault at ~/Ostler/Wiki/_images/
   #     (no 11GB duplication). Read-only into the container.
   wiki-site:
-    image: ghcr.io/creativemachines-ai/ostler-wiki-site@sha256:c09698e44bee991eb70b13df422250089e2ef75dc4771226ac9848a043bd9580
+    image: ghcr.io/creativemachines-ai/ostler-wiki-site@sha256:a1ac9ad69347c4abe5053b4173d43512cb3ce6f16386519613d56bf27f929c63
     container_name: ostler-wiki-site
     # NO ports: STANZA, AND DO NOT RESTORE ONE (#1594).
     #
@@ -22327,7 +22327,7 @@ services:
   # srcs (see compiler/obsidian.py::convert_image_srcs in CM044) resolve against the same
   # content the wiki-site mounts.
   wiki-compiler:
-    image: ghcr.io/creativemachines-ai/ostler-wiki-compiler@sha256:f8655e9c9a2773d4c337e81c6e0e1f0b218fb27a3e184f7fcef0b20ff415620d
+    image: ghcr.io/creativemachines-ai/ostler-wiki-compiler@sha256:3c326e7203c4856fa25d7b3c2e6fd4992a0db8655b94d8361670a6ca76e1f8f4
     container_name: ostler-wiki-compiler
     profiles: [compile]
     # Quarter weight in the 2-vCPU VM: serving containers win while it renders.
