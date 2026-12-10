@@ -9,7 +9,7 @@ The previous loader wrote a markdown person-note into OSTLER_SEED_VAULT_DIR
 into the graph. Nothing on the product does that. Zero non-doc files at the
 v1.0.75 tag reference that vault or a "person-note"; the only compiler shipped
 is ostler-wiki-compiler, whose compose block mounts oxigraph_data and
-qdrant_data READ-ONLY and writes markdown OUT to ~/Documents/Ostler/Wiki. The
+qdrant_data READ-ONLY and writes markdown OUT to ~/Ostler/Wiki. The
 vault is the compiler's output, not its input, so OSTLER_SEED_COMPILE_CMD had
 no value that could work and the note was never consumed. By construction.
 

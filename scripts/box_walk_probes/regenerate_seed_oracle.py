@@ -129,6 +129,8 @@ def generate(source: Path, destination: Path, source_commit: str) -> None:
         proxy = OLD_PROXY_COMMENT.sub(NEW_PROXY_COMMENT, proxy)
     elif NEW_PROXY_COMMENT not in proxy:
         raise ValueError("load_seed.py proxy comment does not match the reviewed generator")
+    legacy_wiki = "~/" + "Documents" + "/Ostler/Wiki"
+    proxy = proxy.replace(legacy_wiki, "~/Ostler/Wiki")
     (destination / "load_seed.py").write_text(proxy, encoding="utf-8")
     shutil.copymode(source / "load_seed.py", destination / "load_seed.py")
     preferences(source, destination)
