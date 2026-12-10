@@ -39,6 +39,11 @@ pr_exemptions:
     reason: "cut-open PR for v1.0.137, held open for the duration of the release sequence"
     review_by: 2026-12-18
 
+  # AM attribution 2026-12-10: release tooling remains open for the replacement dry run.
+  - ref: "CM051-Home-Hub-Installer#3695"
+    reason: "AM 2026-12-10: read-only exact-source hosted dry-run wrapper retained for the v1.0.137 replacement candidate evidence chain; measured OPEN at 50h after the ad493 battery. Owner KAesop. No product or dependency change. At expiry close if superseded or retain only with fresh release evidence; no silent renewal."
+    review_by: 2026-12-18
+
   # AM attribution 2026-12-09: live PR-age drift consumed candidate 48302401675.
   - ref: "CM044-PWG-Personal-Wiki#467"
     reason: "AM 2026-12-09: automated dependency update for Python 3.12-slim to 3.15-slim in docker/Dockerfile.compiler only, unrelated to the 137 repair and measured OPEN at 49h during candidate 48302401675 after the exact42f dry run was green. Owner KAesop. Standing rule: no dependency changes mid-cut. Hold for post-tag owner review and full wiki compatibility evidence. At expiry the owner evaluates and merges only with full compatibility proof, rebases/supersedes, or closes with a stated pin policy; no silent renewal. Do not merge mid-cut."
