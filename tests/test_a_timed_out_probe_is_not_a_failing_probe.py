@@ -574,5 +574,62 @@ else:
     bad(f"a timed-out data_conservation read {getattr(_dc_res, 'status', _dc_res)!r}")
 
 print()
+print("--- settling_json_refreshes: the cap fits its declared 1000-second wait ---")
+for _k in ("OSTLER_SETTLING_REFRESH_WAIT_S", "OSTLER_BOX_WALK_SETTLING_JSON_TIMEOUT_SECONDS"):
+    os.environ.pop(_k, None)
+_settling_declared = vcm._settling_json_declared_wait(REPO)
+if _settling_declared == 1000:
+    ok("the 1000-second wait was READ from the real settling probe")
+else:
+    bad(f"settling wait read as {_settling_declared!r}, expected 1000")
+_settling_cap = vcm._settling_json_timeout_seconds(_settling_declared)
+if _settling_cap == 1000 + vcm.SETTLING_JSON_TIMEOUT_MARGIN_SECONDS:
+    ok(f"the derived cap is the declared wait plus margin ({_settling_cap}s)")
+else:
+    bad(f"settling cap computed {_settling_cap}s")
+if _settling_cap > vcm.BOX_WALK_PROBE_TIMEOUT_SECONDS:
+    ok(f"the derived cap clears the old flat 600-second kill ({_settling_cap}s)")
+else:
+    bad("the settling probe would still be killed before its second read")
+os.environ["OSTLER_SETTLING_REFRESH_WAIT_S"] = "1200"
+try:
+    _settling_raised = vcm._settling_json_timeout_seconds(_settling_declared)
+finally:
+    os.environ.pop("OSTLER_SETTLING_REFRESH_WAIT_S", None)
+if _settling_raised == 1200 + vcm.SETTLING_JSON_TIMEOUT_MARGIN_SECONDS:
+    ok("the probe's own wait environment moves the cap with it")
+else:
+    bad(f"the cap ignored OSTLER_SETTLING_REFRESH_WAIT_S ({_settling_raised}s)")
+if vcm._settling_json_timeout_seconds(None) == vcm.BOX_WALK_PROBE_TIMEOUT_SECONDS:
+    ok("an unreadable declaration takes the flat cap, not a generous guess")
+else:
+    bad("an unreadable settling declaration did not take the flat cap")
+if vcm._settling_json_timeout_seconds(10_000_000) == vcm.SETTLING_JSON_TIMEOUT_CEILING_SECONDS:
+    ok("MUST-MISS: an absurd wait is clamped at the bounded ceiling")
+else:
+    bad("the settling ceiling did not clamp an absurd wait")
+write_probe("settling_json_refreshes", '#!/bin/bash\nWAIT_S="${OSTLER_SETTLING_REFRESH_WAIT_S:-1000}"\necho "VERDICT: PASS"\nexit 0\n')
+captured.clear()
+vcm.subprocess.run = _fake_run
+try:
+    run("settling_json_refreshes")
+finally:
+    vcm.subprocess.run = _orig_subprocess_run
+if captured.get("timeout") == _settling_cap:
+    ok(f"check_box_walk_probe actually uses the settling cap ({captured.get('timeout')}s)")
+else:
+    bad(f"settling invocation used timeout={captured.get('timeout')!r}, expected {_settling_cap}s")
+captured.clear()
+vcm.subprocess.run = _fake_run
+try:
+    run("some_other_probe")
+finally:
+    vcm.subprocess.run = _orig_subprocess_run
+if captured.get("timeout") == vcm.BOX_WALK_PROBE_TIMEOUT_SECONDS:
+    ok("CONTROL: the global cap for unrelated probes remains 600 seconds")
+else:
+    bad("the settling-specific cap leaked to an unrelated probe")
+
+print()
 print(f"== {PASS} pass / {FAIL} fail / {PASS + FAIL} total ==")
 sys.exit(1 if FAIL else 0)

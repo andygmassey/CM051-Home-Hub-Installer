@@ -523,6 +523,53 @@ def verbatim_timeline_titles(entries):
                   key=len, reverse=True)
 
 
+def source_rows_from_html(html):
+    """Read the first CM044 .pwg-source list, or None on older markup."""
+    from html.parser import HTMLParser
+
+    class Sources(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.group = None
+            self.row = None
+            self.label = False
+            self.result = None
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            classes = (attrs.get("class") or "").split()
+            if tag == "ul":
+                self.group = []
+            elif tag == "li" and self.group is not None and "pwg-source" in classes:
+                status = next((c[len("pwg-source--"):] for c in classes
+                               if c.startswith("pwg-source--")), "")
+                self.row = {"label": "", "fallback": attrs.get("data-source") or "", "status": status}
+            elif tag == "span" and self.row is not None and "pwg-settling-source-label" in classes:
+                self.label = True
+
+        def handle_data(self, data):
+            if self.label and self.row is not None:
+                self.row["label"] += data
+
+        def handle_endtag(self, tag):
+            if tag == "span":
+                self.label = False
+            elif tag == "li" and self.row is not None:
+                label = self.row["label"].strip() or self.row["fallback"]
+                self.group.append([label, self.row["status"]])
+                self.row = None
+            elif tag == "ul":
+                if self.result is None and self.group:
+                    self.result = self.group
+                self.group = None
+                self.row = None
+                self.label = False
+
+    parser = Sources()
+    parser.feed(html or "")
+    return parser.result
+
+
 def judge(f, declared=None):
     declared = DECLARED if declared is None else declared
     out = []
@@ -1613,23 +1660,23 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
                           "customer_titles": fr.evaluate(CUSTOMER_TITLES_JS) or []}
                     if name == "front":
                         f["needs_now_wiki"] = fr.evaluate(NEEDS_NOW_JS, [".pw-fcard", "h3,h4,strong,[class*='title']"])
-                        # The list directly under the heading, and only that list: the
-                        # first draft took the heading's parent box, which also held a
-                        # second copy of the same labels elsewhere on the page and read
-                        # every source as listed twice.
-                        pg["sources"] = fr.evaluate(r"""() => {
-                          const lines = (document.querySelector('article') || document.body).innerText
-                            .split('\n').map(s => s.trim()).filter(Boolean);
-                          const at = lines.findIndex(l => /where your information is coming from/i.test(l));
-                          if (at < 0) return null;
-                          const st = /^(Up to date|Nothing found|Not started|Working|Failed)/i;
-                          const out = []; let i = at + 1;
-                          while (i < lines.length) {
-                            if (lines[i].length <= 2) { i++; continue; }          // the status icon
-                            if (i + 1 < lines.length && st.test(lines[i + 1])) { out.push([lines[i], lines[i + 1]]); i += 2; continue; }
-                            break;                                                 // left the list
-                          }
-                          return out; }""")
+                        # Prefer CM044's machine-readable rows. They also cover
+                        # Data freshness when the settling panel is not shown.
+                        pg["sources"] = source_rows_from_html(fr.content())
+                        if pg["sources"] is None:
+                            pg["sources"] = fr.evaluate(r"""() => {
+                              const lines = (document.querySelector('article') || document.body).innerText
+                                .split('\n').map(s => s.trim()).filter(Boolean);
+                              const at = lines.findIndex(l => /where your information is coming from/i.test(l));
+                              if (at < 0) return null;
+                              const st = /^(Up to date|Nothing found|Not started|Working|Failed)/i;
+                              const out = []; let i = at + 1;
+                              while (i < lines.length) {
+                                if (lines[i].length <= 2) { i++; continue; }
+                                if (i + 1 < lines.length && st.test(lines[i + 1])) { out.push([lines[i], lines[i + 1]]); i += 2; continue; }
+                                break;
+                              }
+                              return out; }""")
                         # The section's own content, whatever its shape. It was a table
                         # (v1.0.106); CM044 now renders it as a .pwg-freshness-box list.
                         # The first draft only looked for a table, walked past the list
@@ -2484,6 +2531,21 @@ def self_test():
         missed.append("an exhausted budget is not reported per page: {}".format(b_fail))
     else:
         print("  ok    an exhausted budget names every skipped page")
+    source_html = '''<ul><li class="pwg-source pwg-source--ok" data-source="contacts">
+      <span class="pwg-settling-source-label">Contacts</span><span>Up to date</span></li>
+      <li class="pwg-source pwg-source--failed" data-source="email">
+      <span class="pwg-settling-source-label">Email</span><span>Failed</span></li></ul>
+      <ul><li class="pwg-source pwg-source--ok" data-source="duplicate">
+      <span class="pwg-settling-source-label">Duplicate</span></li></ul>'''
+    parsed_sources = source_rows_from_html(source_html)
+    if parsed_sources == [["Contacts", "ok"], ["Email", "failed"]]:
+        print("  ok    machine-readable source rows cover Data freshness and do not double a second list")
+    else:
+        missed.append("machine-readable source list parsed as {!r}".format(parsed_sources))
+    if source_rows_from_html("<article><h2>Legacy source list</h2></article>") is None:
+        print("  ok    older markup returns None so the legacy heading reader remains the fallback")
+    else:
+        missed.append("markup without pwg-source did not select the legacy fallback")
     if missed:
         print("SELF-TEST FAIL: not caught: " + "; ".join(missed))
         return EX_FAIL

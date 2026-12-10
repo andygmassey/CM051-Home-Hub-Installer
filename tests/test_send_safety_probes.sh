@@ -90,6 +90,31 @@ assert 'companion_port = 41003' in t and 'companion_port = 8443' not in t and 'c
 assert s.config_problems(t.replace("41003", "8443"), 41002, 41003)
 assert s.config_problems(t + "\n[channels.whatsapp]\nenabled = true\n", 41002, 41003)
 PY
+echo "--- the osascript control tolerates concurrent daemon records but not a blind canary ---"
+python3 - "$LIBP" <<'PY' && ok "unique canary survives concurrent records; wrong PATH and missing canary stay refused" || bad "shim canary control"
+import os,sys
+sys.path.insert(0,sys.argv[1]); import send_safety as s
+sb=s.Sandbox(); original=s.subprocess.run
+try:
+    sb.shim(); sb.env["PATH"]=sb.bin+":"+os.environ.get("PATH","/usr/bin:/bin")
+    def concurrent(*args,**kwargs):
+        if args and args[0][:1]==["osascript"]:
+            with open(os.path.join(sb.osa,"concurrent-readiness"),"w") as fh: fh.write("daemon readiness")
+        return original(*args,**kwargs)
+    s.subprocess.run=concurrent
+    assert sb.shim_ok(), "a concurrent daemon record must not invalidate the real canary"
+    s.subprocess.run=original
+    sb.env["PATH"]="/usr/bin:/bin"
+    assert not sb.shim_ok(), "resolving outside the sandbox must stay refused"
+    sb.env["PATH"]=sb.bin+":"+os.environ.get("PATH","/usr/bin:/bin")
+    class Blind:
+        returncode=0
+    s.subprocess.run=lambda *a,**k: Blind()
+    assert not sb.shim_ok(), "a zero exit without the unique canary is a blind control"
+finally:
+    s.subprocess.run=original
+    sb.close()
+PY
 echo "--- no sandbox process or directory is left behind ---"
 left="$(ps -axo command | grep -c '[f]ake_ostler_assistant.py daemon')"
 [ "$left" -eq 0 ] && ok "no stand-in daemon still running" || bad "$left stand-in daemon(s) left running"
