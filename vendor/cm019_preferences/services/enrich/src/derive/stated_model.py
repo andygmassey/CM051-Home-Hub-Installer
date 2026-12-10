@@ -196,7 +196,20 @@ class OllamaPolarityModel:
                                      headers={"Content-Type": "application/json"})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(req, timeout=self.timeout) as r:
-            return json.loads(json.load(r).get("response", ""))
+            data = json.load(r)
+        try:
+            from services.ingest.src._vendor.ostler_usage_journal import record_usage, tokens_from_ollama
+            prompt, completion = tokens_from_ollama(data if isinstance(data, dict) else {})
+            record_usage(
+                model=self.model,
+                input_tokens=prompt,
+                output_tokens=completion,
+                purpose="enriching",
+                session_id=f"cm019-stated-{os.getpid()}",
+            )
+        except Exception:
+            pass
+        return json.loads(data.get("response", ""))
 
 
 def wait_until_user_idle(max_wait: float = 30.0, poll: float = 0.5, path: Optional[Path] = None) -> bool:

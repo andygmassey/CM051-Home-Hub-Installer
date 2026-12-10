@@ -181,8 +181,8 @@
 -# Physical RAM from which the chat window (32768) may be used for summaries.
 -# 23.5 not 24: the kernel reserves a little, so a 24 GB Mac reads just under 24.
 -LARGE_TIER_MIN_RAM_GB = 23.5
- 
- 
+-
+-
 -def _ram_gb():
 -    """Physical RAM in GiB, or None when it cannot be read (fails safe to the
 -    small tier)."""
@@ -198,8 +198,8 @@
 -    if ram_gb is not None and ram_gb >= LARGE_TIER_MIN_RAM_GB:
 -        return CHAT_NUM_CTX
 -    return SMALL_TIER_NUM_CTX
--
--
+ 
+ 
  def _num_ctx() -> int:
      """Context window for a summary: OSTLER_ENRICH_NUM_CTX if the operator set
 -    one, else the tier default for this machine's RAM. Ollama keys a loaded
@@ -221,7 +221,29 @@
  
  
  def ollama_generate(prompt: str, *, timeout: float = 120.0) -> str:
-@@ -428,7 +405,7 @@
+@@ -294,7 +271,20 @@
+     )
+     try:
+         with urllib.request.urlopen(req, timeout=timeout) as resp:
+-            return json.loads(resp.read()).get("response", "")
++            data = json.loads(resp.read())
++        try:
++            from _vendor.ostler_usage_journal.usage_journal import record_usage, tokens_from_ollama
++            prompt, completion = tokens_from_ollama(data if isinstance(data, dict) else {})
++            record_usage(
++                model=model,
++                input_tokens=prompt,
++                output_tokens=completion,
++                purpose="enriching",
++                session_id=f"cm041-browse-{os.getpid()}",
++            )
++        except Exception:
++            pass
++        return data.get("response", "")
+     except urllib.error.HTTPError as exc:
+         if exc.code == 404:
+             print(f"[browsing-enrich] ERROR summary model {model!r} is not installed "
+@@ -428,7 +418,7 @@
  def render_knowledge_markdown(title: str, url: str, result: Optional[dict],
                                user_tags: List[str], note: str) -> str:
      parts: List[str] = []
@@ -230,7 +252,7 @@
          parts.append("## Summary\n\n" + result["summary"])
          if result["key_points"]:
              parts.append("## Key points\n\n" + "\n".join("- " + p for p in result["key_points"]))
-@@ -443,7 +420,8 @@
+@@ -443,7 +433,8 @@
  def build_knowledge_point(*, url: str, title: str, timestamp: str, device: str,
                            visit_id: str, result: Optional[dict],
                            user_tags: List[str], note: str,
@@ -240,7 +262,7 @@
      """Return the Qdrant payload (no vector) for a Saved web page.
  
      Field names are the union the real writers and the real reader use:
-@@ -469,8 +447,8 @@
+@@ -469,8 +460,8 @@
          "content": content,
          "tags": tags,
          "user_tags": list(user_tags),
@@ -251,10 +273,11 @@
          "author": "",
          "source_url": url,
          "created": timestamp,
-@@ -552,6 +530,27 @@
+@@ -551,6 +542,27 @@
+ # ── Queue and worker ────────────────────────────────────────────────
  KIND_VISIT = "visit"
  KIND_KNOWLEDGE = "knowledge"
- 
++
 +# iOS Quick Note (CM031 payload type "quick_note"). The owner's own note, so
 +# it is levelled like the other Notes-style Knowledge sources: level 2 is the
 +# floor (the iOS app declares L1, which is raised, never lowered). L3 is the
@@ -275,11 +298,10 @@
 +        if m:
 +            return int(m.group(1))
 +    return None
-+
+ 
  SPOOL_DIR = os.environ.get(
      "OSTLER_BROWSING_QUEUE_DIR", os.path.expanduser("~/.ostler/state/browsing_queue")
- )
-@@ -559,6 +558,9 @@
+@@ -559,6 +571,9 @@
  MIN_INTERVAL_S = float(os.environ.get("OSTLER_BROWSING_SUMMARY_INTERVAL_S", "20"))
  MAX_ATTEMPTS = 3
  MAX_JOB_AGE_S = 24 * 3600
@@ -289,7 +311,7 @@
  MAX_YIELD_S = 120.0  # never wait longer than this on the lease per job
  
  
-@@ -575,6 +577,7 @@
+@@ -575,6 +590,7 @@
                   store: Callable[[dict, Optional[dict]], bool], *,
                   min_interval_s: float = MIN_INTERVAL_S, max_queue: int = MAX_QUEUE,
                   is_user_active: Callable[[], bool] = user_active,
@@ -297,7 +319,7 @@
                   sleep: Callable[[float], None] = time.sleep,
                   clock: Callable[[], float] = time.time):
          self.dir = Path(spool_dir)
-@@ -583,6 +586,10 @@
+@@ -583,6 +599,10 @@
          self.min_interval_s = min_interval_s
          self.max_queue = max_queue
          self.is_user_active = is_user_active
@@ -308,7 +330,7 @@
          self._sleep = sleep
          self._clock = clock
          self._lock = threading.Lock()
-@@ -654,9 +661,60 @@
+@@ -654,9 +674,60 @@
          if not jobs:
              return None
          # Explicit user saves first, then oldest first.
@@ -369,7 +391,7 @@
      # -- worker ------------------------------------------------------
      def _yield_to_chat(self) -> None:
          waited = 0.0
-@@ -672,7 +730,8 @@
+@@ -672,7 +743,8 @@
          if job is None:
              return False
          jid = job["id"]
@@ -379,7 +401,7 @@
              self._drop(jid)
              self.store(job_without_text(job), None)
              return True
-@@ -698,12 +757,18 @@
+@@ -698,12 +770,18 @@
                  with os.fdopen(fd, "w", encoding="utf-8") as fh:
                      json.dump(job, fh)
              return True
