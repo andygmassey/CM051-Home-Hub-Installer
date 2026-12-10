@@ -1,5 +1,6 @@
 # MUST_CONTAIN.tsv -- the BOM for v1.0.137 (signed launch manifest, the owner 2026-11-23;
 # hub-v0.5.49 signed build carrying reply-debt grounding and bare-call ordering, OA #782 + bump #783, 2026-12-10;
+# CM044 v0.1.75 wiki images carrying the #468 preference-conservation producer, source 0bb8a757, 2026-12-10;
 # supersedes the hub-v0.5.48 pin row (OA #763 + CM051 #3628, 2026-12-09), which is kept below marked SUPERSEDED.
 #
 # CARRIED from cuts/v1.0.136/MUST_CONTAIN.tsv (OS003 main 1387f57f) by ORM-137 2026-12-05,
@@ -501,3 +502,4 @@ walks/v1.0.136.tsv (the hand-assembled FAILED record, 6074a9fc candidate) added 
 walks/v1.0.136.tsv, the aff89741 candidate walk record (FAILED, 84 of 85 measured), the canonical 136 record on main. Repo record, not in the DMG	CM051	3f52adc7088381eb1741e6a70edf172e24d2d327	yes	none	TBD	CM051 #3654
 The 6074a9fc record preserved byte-for-byte as walks/v1.0.136.6074a9fc.tsv.archived (sha256 fb12c270) beside the aff89741 canonical record. Repo record, not in the DMG	CM051	1ab55bdd765a6f0b78c35e9fe482619d91b77006	yes	none	TBD	CM051 #3667
 TEST: cut-pin gate compares abandoned cuts with the walked candidate (verify_cut_pin_is_current.sh). LANDED on CM051 main as merge dc7df64e (ORM-137 2026-12-05): is-ancestor rc 0	CM051	dc7df64eadc11ad75f060b4016a989335b0f3fba	yes	none	TBD	CM051 #3668
+Wiki v0.1.75 image repin delivers CM044 #468 preference-conservation producer (CM044 source 0bb8a7574a2dd9dbf5d948056422d60ff66fb859; annotated tag c93058abfe15b09b3dd75b8ca5ddde02961b9209 peels to that source; release-images run 48587700248 SUCCESS). Site sha256 a1ac9ad69347c4abe5053b4173d43512cb3ce6f16386519613d56bf27f929c63; compiler sha256 3c326e7203c4856fa25d7b3c2e6fd4992a0db8655b94d8361670a6ca76e1f8f4. Both anonymously pullable; source labels exact. New compiler producer and compile hook byte-identical to 0bb8a757; old compiler f8655e9c fails the producer control. CM051 cut repin e0c12fa0; evidence mailbox/CM044_V0.1.75_RELEASE_EVIDENCE.md	CM044	0bb8a7574a2dd9dbf5d948056422d60ff66fb859	yes	wiki_images_v0_1_75_preference_conservation	TBD	CM051 cut/v1.0.137 wiki v0.1.75 repin
