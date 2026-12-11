@@ -1,0 +1,12 @@
+run_stamp=20261211T191431Z
+run_host=lab-e5c1845b
+question_id	old_pass	new_pass	n	old_tools_none	new_tools_none	old_p50_ms	new_p50_ms
+q1_about_me	10	10	10	0	0	28500	14300
+q2_interests	10	10	10	0	0	15600	15400
+q3_recent_contacts	10	10	10	0	0	10800	13900
+q4_seeded_person	10	10	10	0	0	10700	14200
+owner_about_me	10	10	10	0	0	17000	16200
+owner_career	10	10	10	10	10	10600	10700
+reply_debt	10	10	10	0	0	12600	10000
+opening_turn	10	10	10	0	0	79500	60600
+drops=0

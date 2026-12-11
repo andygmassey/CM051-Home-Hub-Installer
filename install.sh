@@ -556,6 +556,14 @@ _install_derive_preferences_agent() {
 	        esac
 	    fi
 	    _state_write 0 0
+	    if [[ "$(_jf outcome)" == "written" ]]; then
+	        # Derived labels are prompt context as well as a Hub route. Refresh
+	        # CONTEXT.md now rather than leaving them out until the next
+	        # three-times-daily calendar tick. The generated wrapper carries the
+	        # same bounded watchdog as the installer, so a wedged kickstart cannot
+	        # block this tick or linger without a bound.
+	        _ks_bounded "gui/$(id -u)/com.creativemachines.ostler.context-refresh" -k
+	    fi
 	}
 
 	CAD="${STATE_DIR}/derive-preferences.cadence"; KICK="${STATE_DIR}/derive-preferences.kick"; PERIOD="$(_num "${OSTLER_DERIVE_PERIOD_S:-0}")"
@@ -588,6 +596,16 @@ _install_derive_preferences_agent() {
 	fi
 	exit 0
 	DERIVETICKEOF
+    # The wrapper runs under launchd, outside the installer's shell. Emit the
+    # real bounded helper after its shebang rather than copying raw kickstarts
+    # into the heredoc or leaving a command-not-found until the next tick.
+    declare -f _ks_bounded > "${wrapper}.ks" || return 1
+    {
+        sed -n '1p' "$wrapper"
+        cat "${wrapper}.ks"
+        sed '1d' "$wrapper"
+    } > "${wrapper}.tmp" && mv -f "${wrapper}.tmp" "$wrapper"
+    rm -f "${wrapper}.ks"
     chmod +x "$wrapper"
 
     cat > "$plist" <<DERIVEPLIST
@@ -4239,14 +4257,14 @@ _ostler_promote_prelaunch_tree() {
 
     # RE-ARM THE STORE CREDENTIAL AGAINST THE PATH THAT NOW EXISTS.
     #
-    # _ostler_write_store_curl_config (defined :9677) captures the path BY
+    # _ostler_write_store_curl_config (defined :9695) captures the path BY
     # VALUE and never re-reads it:
-    #     :9678   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
-    #     :9723   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
-    # Its two top-level arming calls are :9732 and :17808, both of which run
+    #     :9696   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
+    #     :9741   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
+    # Its two top-level arming calls are :9750 and :17826, both of which run
     # while _ostler_set_paths still has OSTLER_DIR bound to the
-    # /tmp/ostler-prelaunch-<pid> staging tree. :4225 above has just deleted
-    # that tree and :4229 has just rebound OSTLER_DIR to the final one, so
+    # /tmp/ostler-prelaunch-<pid> staging tree. :4243 above has just deleted
+    # that tree and :4247 has just rebound OSTLER_DIR to the final one, so
     # from this point the armed array held `-K <a path that no longer exists>`.
     #
     # WHAT THAT LOOKS LIKE FROM THE OUTSIDE, and why it cost three agents a
@@ -4258,16 +4276,16 @@ _ostler_promote_prelaunch_tree() {
     #
     # THE FILE MOVES, THE VALUE DOES NOT. This is NOT a new class and this
     # comment should not pretend to have found one. install.sh already carries
-    # it four times over, all catalogued at :696: #177 baked a staging path
+    # it four times over, all catalogued at :714: #177 baked a staging path
     # into the ollama-logrotate and ollama agent plists, #578 did it in nine
     # more plists, and the store-credential wiring default did it too. The
-    # WhatsApp Web session path did it again at :18603, where the note reads
+    # WhatsApp Web session path did it again at :18621, where the note reads
     # "The config FILE is promoted onto ~/.ostler/ later; the VALUE inside it
     # is not." This is the fifth. Counting it correctly matters, because the
     # recurrence is the finding.
     #
     # AND THE FIX BELOW IS AN INSTANCE FIX, WHICH THE FILE HAS ALREADY WARNED
-    # IS NOT ENOUGH. :18620 says of the previous one that its gate "is keyed to
+    # IS NOT ENOUGH. :18638 says of the previous one that its gate "is keyed to
     # the PLISTS by name", and that a gate keyed to a name does not cover a
     # class. The same is true of the gate added with this change: it is keyed
     # to THIS array. A gate that enumerates every staging-time capture and
@@ -4276,13 +4294,13 @@ _ostler_promote_prelaunch_tree() {
     # only changes that do. It is owed, not done.
     #
     # GUARDED, because promote has one call site EARLIER IN THE FILE than the
-    # writer's own definition: :7023 against a definition at :9677. Top-level
+    # writer's own definition: :7041 against a definition at :9695. Top-level
     # source order is execution order, so on that path the function does not
     # exist yet, and an unguarded call would print "command not found" and,
     # behind `|| true`, do nothing while looking applied. That path is harmless
-    # anyway: both armings (:9732, :17808) then run with OSTLER_DIR ALREADY
+    # anyway: both armings (:9750, :17826) then run with OSTLER_DIR ALREADY
     # rebound. The defect bites only when promote runs AFTER them, which is the
-    # :20817 / :20995 / :21152 / :21597 path. There the
+    # :20835 / :21013 / :21170 / :21615 path. There the
     # writer is defined, OSTLER_DIR is already final, and this call is the one
     # that actually closes the defect described above.
     if declare -f _ostler_write_store_curl_config >/dev/null 2>&1; then
@@ -19869,7 +19887,7 @@ fi
 # Rust PR in ostler-assistant, filed as issue #1976; its call site would
 # be here, after the binary is staged and before the LaunchAgent starts.
 
-OSTLER_ASSISTANT_VERSION="${OSTLER_ASSISTANT_VERSION:-0.5.49}"
+OSTLER_ASSISTANT_VERSION="${OSTLER_ASSISTANT_VERSION:-0.5.50}"
 
 # Hard-coded last-known-good release. The fallback path below
 # retries against this version if the primary URL returns 404 /
@@ -19982,7 +20000,7 @@ OSTLER_ASSISTANT_TARGET="${OSTLER_ASSISTANT_TARGET:-aarch64-apple-darwin}"
 # A real 64-hex value => an ADDITIONAL hard check layered on top of
 # the Team-ID signature gate. Override at install time with
 # OSTLER_ASSISTANT_TARBALL_SHA256 for a bespoke release stream.
-DEFAULT_ASSISTANT_TARBALL_SHA256="3a800d922d57e27ab5c2edda31ac69ea9bb24ef03606ec1dd2cf90efc74bbc68"
+DEFAULT_ASSISTANT_TARBALL_SHA256="bac1b9896c866d33147b6008f3214859f9f8eddf5e5c7d9b4147896ede054e56"
 # The FALLBACK's own digest. HR015 #583: there was only ever ONE baked pin, and
 # the retry re-pointed the URLs without re-pointing it, so the fallback tarball
 # was checked against the PRIMARY's digest, mismatched, and the install aborted
@@ -22284,7 +22302,7 @@ services:
   #     AND the Obsidian vault at ~/Ostler/Wiki/_images/
   #     (no 11GB duplication). Read-only into the container.
   wiki-site:
-    image: ghcr.io/creativemachines-ai/ostler-wiki-site@sha256:a1ac9ad69347c4abe5053b4173d43512cb3ce6f16386519613d56bf27f929c63
+    image: ghcr.io/creativemachines-ai/ostler-wiki-site@sha256:2a3899679694d53cd339989a74183959f4d69dd3671554ffc91fdd35726a116a
     container_name: ostler-wiki-site
     # NO ports: STANZA, AND DO NOT RESTORE ONE (#1594).
     #
@@ -22327,7 +22345,7 @@ services:
   # srcs (see compiler/obsidian.py::convert_image_srcs in CM044) resolve against the same
   # content the wiki-site mounts.
   wiki-compiler:
-    image: ghcr.io/creativemachines-ai/ostler-wiki-compiler@sha256:3c326e7203c4856fa25d7b3c2e6fd4992a0db8655b94d8361670a6ca76e1f8f4
+    image: ghcr.io/creativemachines-ai/ostler-wiki-compiler@sha256:7cf5a3bd58aec080259837cb005724db743b6e25b8b0a3749456cbb61748159d
     container_name: ostler-wiki-compiler
     profiles: [compile]
     # Quarter weight in the 2-vCPU VM: serving containers win while it renders.
@@ -24081,7 +24099,7 @@ OSTLER_KNOWLEDGE_COLLECTIONS="evernote_knowledge:searched apple_notes_knowledge:
 # The assistant tag the verdicts above were read at. MUST equal the default of
 # OSTLER_ASSISTANT_VERSION; see the note above for why that coupling is the
 # whole anti-rot mechanism.
-OSTLER_KNOWLEDGE_READER_VERSION="0.5.49"
+OSTLER_KNOWLEDGE_READER_VERSION="0.5.50"
 # 🔴 READINESS TESTS THE SURFACE THE NEXT STATEMENT ACTUALLY USES (#566).
 #
 # THIS LOOP USED TO READ:
