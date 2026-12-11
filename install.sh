@@ -556,6 +556,17 @@ _install_derive_preferences_agent() {
 	        esac
 	    fi
 	    _state_write 0 0
+	    if [[ "$(_jf outcome)" == "written" ]]; then
+	        # Derived labels are prompt context as well as a Hub route. Refresh
+	        # CONTEXT.md now rather than leaving them out until the next
+	        # three-times-daily calendar tick.
+	        if launchctl kickstart -k "gui/$(id -u)/com.creativemachines.ostler.context-refresh"; then
+	            log "written pass kickstarted context-refresh"
+	        else
+	            _kick_rc=$?
+	            log "context-refresh kickstart FAILED rc=${_kick_rc}; the next calendar tick retries"
+	        fi
+	    fi
 	}
 
 	CAD="${STATE_DIR}/derive-preferences.cadence"; KICK="${STATE_DIR}/derive-preferences.kick"; PERIOD="$(_num "${OSTLER_DERIVE_PERIOD_S:-0}")"
