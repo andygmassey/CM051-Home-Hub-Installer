@@ -1042,31 +1042,51 @@ def collect_row_evidence(meta, hdr):
                             "diff_counts": {k: v["count"] for k, v in (people.get("diff") or {}).items()}}
 
 
+def _run_stage(name, fn, timings):
+    import time
+    print("COLLECT_STAGE_BEGIN %s" % name, file=sys.stderr, flush=True)
+    started = time.monotonic()
+    try:
+        result = fn()
+    except Exception as exc:
+        elapsed = time.monotonic() - started
+        timings[name] = elapsed
+        print("COLLECT_STAGE_END %s seconds=%.3f error=%s" % (name, elapsed, type(exc).__name__),
+              file=sys.stderr, flush=True)
+        raise
+    elapsed = time.monotonic() - started
+    timings[name] = elapsed
+    print("COLLECT_STAGE_END %s seconds=%.3f outcome=ok" % (name, elapsed),
+          file=sys.stderr, flush=True)
+    return result
+
+
 def collect():
     facts, meta = {}, {}
+    timings = {}
+    meta["stage_seconds"] = timings
     hdr = _headers()
     meta["credential_headers"] = len(hdr)
-    corpus, nfiles = None, 0
-    if os.path.isdir(WIKI_DIR):
-        corpus, nfiles = load_wiki_corpus(WIKI_DIR)
+    corpus, nfiles = _run_stage(
+        "wiki_corpus", lambda: load_wiki_corpus(WIKI_DIR) if os.path.isdir(WIKI_DIR) else (None, 0), timings)
     meta["wiki_md_files"] = nfiles
     meta["wiki_corpus_chars"] = len(corpus) if corpus is not None else None
     if corpus:
         facts["w.corpus_chars"] = len(corpus)       # the control: the wiki WAS read
-    collect_logs(facts, meta)
-    collect_qdrant(facts, meta, hdr, corpus)
-    collect_preference_counts(facts, meta)
-    collect_oxigraph(facts, meta, hdr)
-    collect_people_graph(facts, meta, hdr)
-    collect_people_counts(facts, meta)
-    collect_people_identities(facts, meta, hdr)
-    collect_people_vectors(facts, meta, hdr)
-    collect_wiki(facts, meta)
-    collect_state(facts, meta)
-    collect_ingest_logs(facts, meta)
-    collect_doctor(facts, meta, hdr)
+    _run_stage("logs", lambda: collect_logs(facts, meta), timings)
+    _run_stage("qdrant", lambda: collect_qdrant(facts, meta, hdr, corpus), timings)
+    _run_stage("preference_counts", lambda: collect_preference_counts(facts, meta), timings)
+    _run_stage("oxigraph", lambda: collect_oxigraph(facts, meta, hdr), timings)
+    _run_stage("people_graph", lambda: collect_people_graph(facts, meta, hdr), timings)
+    _run_stage("people_counts", lambda: collect_people_counts(facts, meta), timings)
+    _run_stage("people_identities", lambda: collect_people_identities(facts, meta, hdr), timings)
+    _run_stage("people_vectors", lambda: collect_people_vectors(facts, meta, hdr), timings)
+    _run_stage("wiki_stats", lambda: collect_wiki(facts, meta), timings)
+    _run_stage("state", lambda: collect_state(facts, meta), timings)
+    _run_stage("ingest_logs", lambda: collect_ingest_logs(facts, meta), timings)
+    _run_stage("doctor", lambda: collect_doctor(facts, meta, hdr), timings)
     try:
-        collect_row_evidence(meta, hdr)
+        _run_stage("row_evidence", lambda: collect_row_evidence(meta, hdr), timings)
     except Exception as exc:       # instrumentation must never cost the facts
         meta["row_evidence"] = {"path": None, "error": "%s: %s" % (type(exc).__name__, exc)}
     return {"facts": facts, "meta": meta}
@@ -1394,6 +1414,20 @@ def selftest():
         fails.append("graph stage counted %r for 34 amazon/books nodes (one with two subject values); must be 34 nodes, not rows" % raw)
     if cf.get("x.class.LikePreference") != 34:
         fails.append("class count read %r for 34 LikePreference nodes; must be 34 nodes" % cf.get("x.class.LikePreference"))
+
+    _stage_timings = {}
+    if _run_stage("synthetic_ok", lambda: 7, _stage_timings) != 7 or _stage_timings.get("synthetic_ok") is None:
+        fails.append("stage timing did not return the producer value and record its duration")
+    def _stage_boom():
+        raise ValueError("synthetic stage failure")
+    try:
+        _run_stage("synthetic_error", _stage_boom, _stage_timings)
+    except ValueError:
+        pass
+    else:
+        fails.append("stage timing swallowed a producer exception")
+    if _stage_timings.get("synthetic_error") is None:
+        fails.append("stage timing did not record a failed stage before propagating its error")
 
     for f_ in fails:
         print("SELFTEST FAIL: " + f_)

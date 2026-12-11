@@ -71,7 +71,7 @@ DC_BUDGET_RC=142
 DC_BUDGET_PERL='my $t=shift; my $p=fork; defined $p or exit 70; if (!$p) { setpgrp(0,0); exec @ARGV or exit 127 } $SIG{ALRM}=sub { kill("TERM", -$p); select(undef,undef,undef,2); kill("KILL", -$p); waitpid($p, 0); exit 142 }; alarm $t; waitpid($p, 0); exit(($? & 127) ? 128 + ($? & 127) : $? >> 8)'
 
 dc_collect() {
-    box_run "perl -e '${DC_BUDGET_PERL}' ${DC_BUDGET_S} python3 - collect <<'PYPAYLOAD'
+    box_run_v "perl -e '${DC_BUDGET_PERL}' ${DC_BUDGET_S} python3 - collect <<'PYPAYLOAD'
 $(cat "$DC_LIB")
 PYPAYLOAD"
 }
