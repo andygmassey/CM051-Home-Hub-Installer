@@ -72,7 +72,11 @@ grep -q '^ostler_resource_tier_should_defer_nonessential()' "${SANDBOX}/tier.sh"
 
 BIN="${SANDBOX}/bin"
 mkdir -p "$BIN"
-printf '#!/bin/sh\nexit 0\n' > "${BIN}/launchctl"
+cat > "${BIN}/launchctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "${OSTLER_DIR}/launchctl.log"
+exit 0
+EOF
 # sysctl: a 16GB, 10-core box whose 1-minute load is whatever LOAD says.
 cat > "${BIN}/sysctl" <<'EOF'
 #!/bin/sh
@@ -106,6 +110,7 @@ new_box() { # name -> sets H (home), W (wrapper), O (OSTLER_DIR)
         _install_derive_preferences_agent
     ) >/dev/null 2>&1
     W="${O}/bin/ostler-derive-preferences-tick"
+    : > "${O}/launchctl.log"
     cp "${SANDBOX}/tier.sh" "${H}/.ostler/lib/ostler-resource-tier.sh"
     mkdir -p "${O}/services/cm019/.venv/bin"
     cat > "${O}/services/cm019/.venv/bin/python3" <<'EOF'
@@ -179,6 +184,10 @@ grep -q 'runner bg=1 args=-m services.enrich.src.derive_runner --user-id' "${O}/
     && ok "it ran under taskpolicy -b" || bad "not under taskpolicy -b: $(cat "${O}/runs.log" 2>/dev/null)"
 [ "$(field outcome)" = "written" ] && [ "$(field writer)" = "" ] && ok "the runner's own record stands (written)" \
     || bad "record after the forced pass: outcome '$(field outcome)' writer '$(field writer)'"
+expected_kick="kickstart -k gui/$(id -u)/com.creativemachines.ostler.context-refresh"
+grep -Fqx "$expected_kick" "${O}/launchctl.log" \
+    && ok "a written pass kickstarts context-refresh so the digest names the new derived labels" \
+    || bad "written pass did not kickstart context-refresh: $(cat "${O}/launchctl.log" 2>/dev/null)"
 grep -q 'ceiling reached (3 ticks in a row with no pass); running anyway under taskpolicy -b' "${O}/logs/derive-preferences.log" \
     && ok "the log says the ceiling forced it" || bad "no ceiling line in the log"
 grep -q '^consecutive=0$' "${O}/state/derive-preferences-tick.state" && ok "in-a-row count reset" \
@@ -258,6 +267,9 @@ new_box b8b-live
 echo "0.10" > "${H}/load"
 tick RUNNER_MODE=empty
 [ "$(field outcome)" = "empty" ] && ok "control: the real wrapper ran an empty pass" || bad "empty pass control: outcome='$(field outcome)'"
+! grep -q 'kickstart.*com.creativemachines.ostler.context-refresh' "${O}/launchctl.log" \
+    && ok "NEGATIVE: an empty pass does not claim new derived content or kick context-refresh" \
+    || bad "empty pass unexpectedly kicked context-refresh"
 grep -qE '^last_completed_epoch=[1-9][0-9]*$' "${O}/state/derive-preferences-tick.state" \
     && ok "empty still updates the existing defer-ceiling schedule state" || bad "empty pass changed the defer-ceiling schedule state"
 echo "40.00" > "${H}/load"
