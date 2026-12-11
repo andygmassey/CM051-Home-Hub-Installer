@@ -1,7 +1,7 @@
 {
-  "_source": "CM044 docker/Dockerfile.compiler at commit 6b657c88a6471fc8a162f0a744aeb1bd961c1d1d, line 63 (ENTRYPOINT) and compiler/compile.py add_argument lines 1951-1954 at the same commit. Digest bound in scripts/wiki_image_provenance.tsv. Entrypoint re-read from the pinned image config (ghcr manifest sha256 be890cc7, Entrypoint python -m compiler).",
-  "_image_digest": "sha256:be890cc7e690de289902b1c54506ebe7045c0d0ee4e20acea2abbb8ca6037d54",
-  "_commit": "6b657c88a6471fc8a162f0a744aeb1bd961c1d1d",
+  "_source": "CM044 docker/Dockerfile.compiler at commit 3277d908b6a5a611eb854b3fd3d8b63246e28010, line 63 (ENTRYPOINT) and compiler/compile.py add_argument lines 2025-2028 at the same commit. Digest bound in scripts/wiki_image_provenance.tsv. Entrypoint re-read from the pinned image config (ghcr manifest sha256 7cf5a3bd, Entrypoint python -m compiler).",
+  "_image_digest": "sha256:7cf5a3bd58aec080259837cb005724db743b6e25b8b0a3749456cbb61748159d",
+  "_commit": "3277d908b6a5a611eb854b3fd3d8b63246e28010",
   "entrypoint": ["python", "-m", "compiler"],
   "flags": {"--no-llm": 0, "--page": 1, "--output-dir": 1, "--settling-only": 0}
 }
