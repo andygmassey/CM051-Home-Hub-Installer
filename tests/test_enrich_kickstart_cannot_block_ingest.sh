@@ -87,7 +87,11 @@ pass() { printf '  ok    %s\n' "$1"; }
 # Lying to the customer is worse than stalling them. It needs a three-state
 # bounded variant (started / failed / timed-out, timeout joining the warn
 # branch), which is tracked separately -- NOT a blind background.
-ALLOWED_RAW=" com.creativemachines.ostler.tailscaled "
+# context-refresh after derive: the generated derive wrapper performs this
+# call in a BACKGROUNDED SUBSHELL. The derive tick never waits behind launchd;
+# the async arm logs its own result. ARM 2 checks the background marker rather
+# than trusting this comment.
+ALLOWED_RAW=" com.creativemachines.ostler.tailscaled com.creativemachines.ostler.context-refresh "
 
 # ── ARM 1: _ks_bounded must EXIST and be correctly shaped. Everything below
 # ── depends on it, so if it is wrong the rest of this file proves nothing.
@@ -149,7 +153,16 @@ while IFS= read -r _line; do
         case "$_line" in *"$_a"*) _hit="$_a" ;; esac
     done
     if [ -n "$_hit" ]; then
-        pass "install.sh:${_no} raw kickstart is CLASSIFIED (${_hit}) -- exit code is load-bearing"
+        if [ "$_hit" = "com.creativemachines.ostler.context-refresh" ]; then
+            _async_region="$(sed -n "${_no},$((_no + 10))p" "$INSTALL_SH")"
+            if grep -qE '^[[:space:]]*\)[[:space:]]*&[[:space:]]*$' <<< "$_async_region"; then
+                pass "install.sh:${_no} derive-to-context kickstart is CLASSIFIED and its enclosing subshell is backgrounded"
+            else
+                fail "install.sh:${_no} derive-to-context kickstart is not backgrounded; it can block the derive tick."
+            fi
+        else
+            pass "install.sh:${_no} raw kickstart is CLASSIFIED (${_hit}) -- exit code is load-bearing"
+        fi
     else
         fail "install.sh:${_no} calls launchctl kickstart RAW and is not classified."
         printf '        -k does NOT make it safe (measured: blocks at 90s on a penalty-boxed\n'
