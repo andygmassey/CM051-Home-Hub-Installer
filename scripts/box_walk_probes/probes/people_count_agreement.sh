@@ -750,7 +750,7 @@ _await_embed_drain() {
             _DRAIN_RESULT="EXPIRED ${elapsed} ${aw:--} ${ist:--} ${iep:--} ${t0:--} tick=${tick%% *} ${nowe:--}"
             return
         fi
-        [ "$waited" -eq 0 ] && probe_note "embed queue: ${aw:-?} customer-visible graph people have no vector yet (hourly tick: ${tick%% *}); holding the reads until people_index has run or the queue is empty (per-sighting budget ${EMBED_DRAIN_WAIT_S}s, total cap ${EMBED_DRAIN_TOTAL_WAIT_S}s)"
+        [ "$waited" -eq 0 ] && probe_note "embed queue: ${aw:-?} customer-visible graph people have no vector yet (hourly tick: ${tick%% *}); holding the reads until people_index has run or the queue is empty (budget ${EMBED_DRAIN_WAIT_S}s) with total cap ${EMBED_DRAIN_TOTAL_WAIT_S}s"
         sleep "$EMBED_DRAIN_STEP_S"
         waited=$((waited + EMBED_DRAIN_STEP_S))
         elapsed=$((elapsed + EMBED_DRAIN_STEP_S))
