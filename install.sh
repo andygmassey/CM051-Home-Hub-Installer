@@ -559,16 +559,10 @@ _install_derive_preferences_agent() {
 	    if [[ "$(_jf outcome)" == "written" ]]; then
 	        # Derived labels are prompt context as well as a Hub route. Refresh
 	        # CONTEXT.md now rather than leaving them out until the next
-	        # three-times-daily calendar tick.
-	        (
-	            _kick_rc=0
-	            launchctl kickstart -k "gui/$(id -u)/com.creativemachines.ostler.context-refresh" || _kick_rc=$?
-	            if [[ "$_kick_rc" -eq 0 ]]; then
-	                log "written pass kickstarted context-refresh"
-	            else
-	                log "context-refresh kickstart FAILED rc=${_kick_rc}; the next calendar tick retries"
-	            fi
-	        ) &
+	        # three-times-daily calendar tick. The generated wrapper carries the
+	        # same bounded watchdog as the installer, so a wedged kickstart cannot
+	        # block this tick or linger without a bound.
+	        _ks_bounded "gui/$(id -u)/com.creativemachines.ostler.context-refresh" -k
 	    fi
 	}
 
@@ -602,6 +596,16 @@ _install_derive_preferences_agent() {
 	fi
 	exit 0
 	DERIVETICKEOF
+    # The wrapper runs under launchd, outside the installer's shell. Emit the
+    # real bounded helper after its shebang rather than copying raw kickstarts
+    # into the heredoc or leaving a command-not-found until the next tick.
+    declare -f _ks_bounded > "${wrapper}.ks" || return 1
+    {
+        sed -n '1p' "$wrapper"
+        cat "${wrapper}.ks"
+        sed '1d' "$wrapper"
+    } > "${wrapper}.tmp" && mv -f "${wrapper}.tmp" "$wrapper"
+    rm -f "${wrapper}.ks"
     chmod +x "$wrapper"
 
     cat > "$plist" <<DERIVEPLIST

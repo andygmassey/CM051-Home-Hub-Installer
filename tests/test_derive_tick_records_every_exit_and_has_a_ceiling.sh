@@ -65,6 +65,8 @@ lift_function() { # name -> stdout (first column-0 } at which the text parses)
 }
 lift_function _install_derive_preferences_agent > "${SANDBOX}/agent.sh" \
     || { echo "CANNOT-RUN: could not lift _install_derive_preferences_agent"; exit 2; }
+lift_function _ks_bounded > "${SANDBOX}/ks.sh" \
+    || { echo "CANNOT-RUN: could not lift _ks_bounded"; exit 2; }
 # The tier lib exactly as install.sh embeds it.
 sed -n '/<<.OSTLER_RESOURCE_TIER_EOF.$/,/^OSTLER_RESOURCE_TIER_EOF$/p' "$INSTALL_SH" | sed '1d;$d' > "${SANDBOX}/tier.sh"
 grep -q '^ostler_resource_tier_should_defer_nonessential()' "${SANDBOX}/tier.sh" \
@@ -104,8 +106,9 @@ new_box() { # name -> sets H (home), W (wrapper), O (OSTLER_DIR)
     (
         export HOME="$H" PATH="${BIN}:${PATH}"
         OSTLER_DIR="$O"; LOGS_DIR="${O}/logs"
-        ok() { :; }; warn() { :; }; info() { :; }; _ks_bounded() { :; }
+        ok() { :; }; warn() { :; }; info() { :; }
         # shellcheck source=/dev/null
+        . "${SANDBOX}/ks.sh"
         . "${SANDBOX}/agent.sh"
         _install_derive_preferences_agent
     ) >/dev/null 2>&1
