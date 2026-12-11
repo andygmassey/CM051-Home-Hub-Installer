@@ -661,10 +661,12 @@ _await_converge() {
 #                            finished and they are STILL without a vector.
 #                            That is not lag. It is a drop, and it is graded.
 #
-# Anything else is WAIT, bounded by OSTLER_PEOPLE_EMBED_DRAIN_WAIT_S (default
-# ONE fda-rerun interval plus a margin: 3600 + 600 = 4200 s, 70 minutes. The
-# old 2700 s was SHORTER than the hourly tick, so a bound could expire before
-# the writer had one chance to run). At expiry:
+# Anything else is WAIT. Each sighting gets OSTLER_PEOPLE_EMBED_DRAIN_WAIT_S
+# (default ONE fda-rerun interval plus a margin: 3600 + 600 = 4200 s, 70
+# minutes; the old 2700 s was SHORTER than the hourly tick). Newcomers restart
+# that per-sighting window because a run before they existed cannot embed them.
+# A separate total cap, default twice the per-sighting window, keeps continual
+# newcomers from making the walk unbounded. At expiry:
 #   people_index's last success OLDER than 2 intervals (or the box clock and
 #   marker both readable and that far apart)  -> FAIL: the indexer is dead,
 #                                                a product defect, not lag;
@@ -684,6 +686,7 @@ _await_converge() {
 FDA_RERUN_INTERVAL_S="${OSTLER_PEOPLE_FDA_INTERVAL_S:-3600}"
 EMBED_DRAIN_MARGIN_S="${OSTLER_PEOPLE_EMBED_DRAIN_MARGIN_S:-600}"
 EMBED_DRAIN_WAIT_S="${OSTLER_PEOPLE_EMBED_DRAIN_WAIT_S:-$((FDA_RERUN_INTERVAL_S + EMBED_DRAIN_MARGIN_S))}"
+EMBED_DRAIN_TOTAL_WAIT_S="${OSTLER_PEOPLE_EMBED_DRAIN_TOTAL_WAIT_S:-$((EMBED_DRAIN_WAIT_S * 2))}"
 EMBED_DRAIN_STEP_S="${OSTLER_PEOPLE_EMBED_DRAIN_STEP_S:-30}"
 
 # THE CLASSIFIER IS A PURE FUNCTION so the self-test drives the real decision.
@@ -701,12 +704,12 @@ _embed_drain_classify() {
 
 # Sets _DRAIN_RESULT to one of
 #   DRAINED_EMPTY <waited> | DRAINED_BY_RUN <waited> <awaiting> <index_epoch>
-#   EXPIRED <waited> <awaiting> <status> <index_epoch> <first_seen> tick=<state> <box_now_epoch>
+#   EXPIRED <elapsed> <awaiting> <status> <index_epoch> <first_seen> tick=<state> <box_now_epoch>
 #   UNREADABLE <detail>
 # It does not echo (see _await_converge: probe_note writes to stdout).
 _await_embed_drain() {
     _DRAIN_RESULT=""
-    local waited=0 t0="" prev_aw="" vis aw ist iep nowe cls tick label
+    local waited=0 elapsed=0 t0="" prev_aw="" vis aw ist iep nowe cls tick label
     label="${OSTLER_INGEST_TICK_LABEL:-com.ostler.fda-rerun}"
     while :; do
         tick="$(_probe_tick_state "$label")"
@@ -716,7 +719,7 @@ _await_embed_drain() {
         esac
         if [ "$tick" = "running" ]; then
             # The writer is mid-run: nothing seen now is a sighting.
-            t0=""; prev_aw=""
+            t0=""; prev_aw=""; waited=0
         else
             vis="$(read_visible)"
             case "$vis" in
@@ -726,10 +729,14 @@ _await_embed_drain() {
             set -- ${vis#OK }
             aw="${9:-}"; ist="${10:-}"; iep="${11:-}"; nowe="${12:-}"
             # Seen waiting for the first time, or MORE people waiting than at
-            # the last look: the clock restarts, because a run that began
-            # before the newcomers existed cannot have embedded them.
+            # the last look: both first-seen and the per-sighting clock restart,
+            # because a run that began before the newcomers existed cannot have
+            # embedded them. Total elapsed time remains independently bounded.
             if [ -n "$aw" ] && [ "$aw" != "-" ] && [ "$aw" -gt 0 ] 2>/dev/null; then
-                if [ -z "$t0" ] || { [ -n "$prev_aw" ] && [ "$aw" -gt "$prev_aw" ]; }; then t0="$nowe"; fi
+                if [ -z "$t0" ] || { [ -n "$prev_aw" ] && [ "$aw" -gt "$prev_aw" ]; }; then
+                    [ -z "$t0" ] || probe_note "embed queue grew to ${aw}; restarting the per-sighting budget at total elapsed ${elapsed}s (total cap ${EMBED_DRAIN_TOTAL_WAIT_S}s)"
+                    t0="$nowe"; waited=0
+                fi
             fi
             prev_aw="$aw"
             cls="$(_embed_drain_classify "$aw" "$ist" "$iep" "$t0")"
@@ -739,13 +746,14 @@ _await_embed_drain() {
                 UNMEASURED)     _DRAIN_RESULT="UNREADABLE the awaiting-embed set could not be measured (the vector points carry no person_uri, or the read answered '${aw:-<empty>}')"; return ;;
             esac
         fi
-        if [ "$waited" -ge "$EMBED_DRAIN_WAIT_S" ]; then
-            _DRAIN_RESULT="EXPIRED ${waited} ${aw:--} ${ist:--} ${iep:--} ${t0:--} tick=${tick%% *} ${nowe:--}"
+        if [ "$waited" -ge "$EMBED_DRAIN_WAIT_S" ] || [ "$elapsed" -ge "$EMBED_DRAIN_TOTAL_WAIT_S" ]; then
+            _DRAIN_RESULT="EXPIRED ${elapsed} ${aw:--} ${ist:--} ${iep:--} ${t0:--} tick=${tick%% *} ${nowe:--}"
             return
         fi
-        [ "$waited" -eq 0 ] && probe_note "embed queue: ${aw:-?} customer-visible graph people have no vector yet (hourly tick: ${tick%% *}); holding the reads until people_index has run or the queue is empty (budget ${EMBED_DRAIN_WAIT_S}s)"
+        [ "$waited" -eq 0 ] && probe_note "embed queue: ${aw:-?} customer-visible graph people have no vector yet (hourly tick: ${tick%% *}); holding the reads until people_index has run or the queue is empty (per-sighting budget ${EMBED_DRAIN_WAIT_S}s, total cap ${EMBED_DRAIN_TOTAL_WAIT_S}s)"
         sleep "$EMBED_DRAIN_STEP_S"
         waited=$((waited + EMBED_DRAIN_STEP_S))
+        elapsed=$((elapsed + EMBED_DRAIN_STEP_S))
     done
 }
 
@@ -1045,6 +1053,39 @@ self_test() {
     d="$(_embed_drain_classify 3 error 300 200)"; [ "$d" = "WAIT" ]         || probe_pass "DRAIN CONTROL: a FAILED index run classified '${d}', not WAIT. A run that errored drained nothing."
     d="$(_embed_drain_classify - ok 300 200)";  [ "$d" = "UNMEASURED" ]     || probe_pass "DRAIN CONTROL: an unmeasurable awaiting set ('-') classified '${d}', not UNMEASURED. Could-not-look must never read as nothing-waiting."
     d="$(_embed_drain_classify 3 ok - 200)";    [ "$d" = "WAIT" ]           || probe_pass "DRAIN CONTROL: people waiting and NO marker classified '${d}', not WAIT."
+
+    # fb81: newcomers reset first-seen but the old code left the per-sighting
+    # budget exhausted, so a live hourly indexer never got its next run. Drive
+    # the real async wait with synthetic reads and no real sleep.
+    local EMBED_DRAIN_WAIT_S=120 EMBED_DRAIN_STEP_S=30 EMBED_DRAIN_TOTAL_WAIT_S=240
+    _PROBE_TICK_FAKE_CURSOR=0
+    _probe_tick_state() { printf 'quiet'; }
+    sleep() { :; }
+    read_visible() {
+        local reads="$_PROBE_TICK_FAKE_CURSOR" aw=1 iep=100 nowe=1000
+        if [ "$reads" -eq 4 ]; then aw=2; nowe=1090
+        elif [ "$reads" -eq 5 ]; then aw=2; nowe=1120
+        elif [ "$reads" -ge 6 ]; then aw=2; iep=2000; nowe=1150
+        fi
+        printf 'OK 10 0 0 10 10 0 10 0 %s ok %s %s' "$aw" "$iep" "$nowe"
+    }
+    _await_embed_drain
+    case "$_DRAIN_RESULT" in
+        "DRAINED_BY_RUN 60 2 2000") ;;
+        *) probe_pass "NEWCOMER CLOCK CONTROL DID NOT FIRE: wanted DRAINED_BY_RUN 60 2 2000 after a fresh per-sighting window, got '${_DRAIN_RESULT}'" ;;
+    esac
+
+    # Continual newcomers must not turn that correction into an endless walk.
+    _PROBE_TICK_FAKE_CURSOR=0
+    read_visible() {
+        local reads="$_PROBE_TICK_FAKE_CURSOR"
+        printf 'OK 10 0 0 10 10 0 10 0 %s ok 100 %s' "$reads" "$((1000 + reads))"
+    }
+    _await_embed_drain
+    case "$_DRAIN_RESULT" in
+        "EXPIRED 240 "*) ;;
+        *) probe_pass "TOTAL DRAIN CAP CONTROL DID NOT FIRE: continually increasing queues must expire at total elapsed 240, got '${_DRAIN_RESULT}'" ;;
+    esac
 
     # instr119: the category breakdown is printed with the doctor gap, and an
     # unreadable one says NOT MEASURED. Output only, no verdict reads it.
