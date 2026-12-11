@@ -459,6 +459,17 @@ vlib_vendor_diff() {
     _vd_excluded() {
         local _p="$1" _g _base
         _base="${_p##*/}"
+        # Declared vendor-only files (the row's vendor_only_sha256 field,
+        # digest-verified by the caller before this diff runs) are excluded
+        # from the drift diff: their bytes are pinned by digest, not by patch.
+        if [ -n "${VLIB_VENDOR_ONLY_PATHS:-}" ]; then
+            case "
+${VLIB_VENDOR_ONLY_PATHS}" in
+                *"
+$_p
+"*) return 0 ;;
+            esac
+        fi
         while IFS= read -r _g; do
             [ -n "$_g" ] || continue
             case "$_g" in
