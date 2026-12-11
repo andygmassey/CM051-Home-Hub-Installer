@@ -90,6 +90,8 @@ lift_function() { # name -> stdout
 for f in $FUNCS; do
     body="${SANDBOX}/${f}.sh"
     lift_function "$f" > "$body" || { echo "CANNOT-RUN: could not lift $f from $INSTALL_SH"; exit 2; }
+    lift_function _ks_bounded > "${SANDBOX}/ks.sh" \
+        || { echo "CANNOT-RUN: could not lift _ks_bounded from $INSTALL_SH"; exit 2; }
     (
         export HOME="$HOME_S" PATH="${BIN_S}:${PATH}"
         OSTLER_DIR="${HOME_S}/.ostler"
@@ -98,6 +100,7 @@ for f in $FUNCS; do
         mkdir -p "$OSTLER_DIR" "$LOGS_DIR" "$SCRIPT_DIR"
         ok() { :; }; warn() { :; }; info() { :; }
         # shellcheck source=/dev/null
+        . "${SANDBOX}/ks.sh"
         . "$body"
         "$f"
     ) >/dev/null 2>&1 || true
