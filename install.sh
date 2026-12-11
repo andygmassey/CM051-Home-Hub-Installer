@@ -560,13 +560,15 @@ _install_derive_preferences_agent() {
 	        # Derived labels are prompt context as well as a Hub route. Refresh
 	        # CONTEXT.md now rather than leaving them out until the next
 	        # three-times-daily calendar tick.
-	        _kick_rc=0
-	        launchctl kickstart -k "gui/$(id -u)/com.creativemachines.ostler.context-refresh" || _kick_rc=$?
-	        if [[ "$_kick_rc" -eq 0 ]]; then
-	            log "written pass kickstarted context-refresh"
-	        else
-	            log "context-refresh kickstart FAILED rc=${_kick_rc}; the next calendar tick retries"
-	        fi
+	        (
+	            _kick_rc=0
+	            launchctl kickstart -k "gui/$(id -u)/com.creativemachines.ostler.context-refresh" || _kick_rc=$?
+	            if [[ "$_kick_rc" -eq 0 ]]; then
+	                log "written pass kickstarted context-refresh"
+	            else
+	                log "context-refresh kickstart FAILED rc=${_kick_rc}; the next calendar tick retries"
+	            fi
+	        ) &
 	    fi
 	}
 
@@ -4251,14 +4253,14 @@ _ostler_promote_prelaunch_tree() {
 
     # RE-ARM THE STORE CREDENTIAL AGAINST THE PATH THAT NOW EXISTS.
     #
-    # _ostler_write_store_curl_config (defined :9689) captures the path BY
+    # _ostler_write_store_curl_config (defined :9691) captures the path BY
     # VALUE and never re-reads it:
-    #     :9690   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
-    #     :9735   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
-    # Its two top-level arming calls are :9744 and :17820, both of which run
+    #     :9692   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
+    #     :9737   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
+    # Its two top-level arming calls are :9746 and :17822, both of which run
     # while _ostler_set_paths still has OSTLER_DIR bound to the
-    # /tmp/ostler-prelaunch-<pid> staging tree. :4237 above has just deleted
-    # that tree and :4241 has just rebound OSTLER_DIR to the final one, so
+    # /tmp/ostler-prelaunch-<pid> staging tree. :4239 above has just deleted
+    # that tree and :4243 has just rebound OSTLER_DIR to the final one, so
     # from this point the armed array held `-K <a path that no longer exists>`.
     #
     # WHAT THAT LOOKS LIKE FROM THE OUTSIDE, and why it cost three agents a
@@ -4270,16 +4272,16 @@ _ostler_promote_prelaunch_tree() {
     #
     # THE FILE MOVES, THE VALUE DOES NOT. This is NOT a new class and this
     # comment should not pretend to have found one. install.sh already carries
-    # it four times over, all catalogued at :708: #177 baked a staging path
+    # it four times over, all catalogued at :710: #177 baked a staging path
     # into the ollama-logrotate and ollama agent plists, #578 did it in nine
     # more plists, and the store-credential wiring default did it too. The
-    # WhatsApp Web session path did it again at :18615, where the note reads
+    # WhatsApp Web session path did it again at :18617, where the note reads
     # "The config FILE is promoted onto ~/.ostler/ later; the VALUE inside it
     # is not." This is the fifth. Counting it correctly matters, because the
     # recurrence is the finding.
     #
     # AND THE FIX BELOW IS AN INSTANCE FIX, WHICH THE FILE HAS ALREADY WARNED
-    # IS NOT ENOUGH. :18632 says of the previous one that its gate "is keyed to
+    # IS NOT ENOUGH. :18634 says of the previous one that its gate "is keyed to
     # the PLISTS by name", and that a gate keyed to a name does not cover a
     # class. The same is true of the gate added with this change: it is keyed
     # to THIS array. A gate that enumerates every staging-time capture and
@@ -4288,13 +4290,13 @@ _ostler_promote_prelaunch_tree() {
     # only changes that do. It is owed, not done.
     #
     # GUARDED, because promote has one call site EARLIER IN THE FILE than the
-    # writer's own definition: :7035 against a definition at :9689. Top-level
+    # writer's own definition: :7037 against a definition at :9691. Top-level
     # source order is execution order, so on that path the function does not
     # exist yet, and an unguarded call would print "command not found" and,
     # behind `|| true`, do nothing while looking applied. That path is harmless
-    # anyway: both armings (:9744, :17820) then run with OSTLER_DIR ALREADY
+    # anyway: both armings (:9746, :17822) then run with OSTLER_DIR ALREADY
     # rebound. The defect bites only when promote runs AFTER them, which is the
-    # :20829 / :21007 / :21164 / :21609 path. There the
+    # :20831 / :21009 / :21166 / :21611 path. There the
     # writer is defined, OSTLER_DIR is already final, and this call is the one
     # that actually closes the defect described above.
     if declare -f _ostler_write_store_curl_config >/dev/null 2>&1; then
