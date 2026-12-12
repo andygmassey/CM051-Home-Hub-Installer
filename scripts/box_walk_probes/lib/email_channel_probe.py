@@ -730,9 +730,10 @@ def server_test() -> int:
         box, sink = Mailbox(), SmtpSink()
         for i in range(3):
             box.add(make_mail(OWNER, f"m{i}", f"<m{i}@example.test>"))
-        ip, sp = _free_port(), _free_port()
-        isrv = await asyncio.start_server(ImapServer(box).handle, "127.0.0.1", ip)
-        ssrv = await asyncio.start_server(sink.handle, "127.0.0.1", sp)
+        isrv = await asyncio.start_server(ImapServer(box).handle, "127.0.0.1", 0)
+        ssrv = await asyncio.start_server(sink.handle, "127.0.0.1", 0)
+        ip = isrv.sockets[0].getsockname()[1]
+        sp = ssrv.sockets[0].getsockname()[1]
         loop = asyncio.get_running_loop()
 
         def client() -> list[str]:
