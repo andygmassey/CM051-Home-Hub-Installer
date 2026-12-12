@@ -188,6 +188,8 @@ outc="$(bash "$CHECKPOINT" nope 1000 2>&1)"; rcc=$?
 [ "$rcc" = 2 ] && ok "CHECKPOINT: a non-numeric projection is CANNOT-RUN, never a pass" || bad "CHECKPOINT: invalid rc=$rcc"
 outc="$(OSTLER_POST_RESET_RECLAIM_KB=24 bash "$TTYWALK" --host synthetic.invalid 2>&1)"; rcc=$?
 [ "$rcc" = 2 ] && grep -q 'requires --reset' <<< "$outc" && ok "CHECKPOINT: a no-reset walk cannot claim the checkpoint" || bad "CHECKPOINT: no-reset rc=$rcc: $outc"
+outc="$(OSTLER_POST_RESET_BASELINE_KB=1000 bash "$TTYWALK" --host synthetic.invalid 2>&1)"; rcc=$?
+[ "$rcc" = 2 ] && grep -q 'OSTLER_POST_RESET_BASELINE_KB is superseded' <<< "$outc" && grep -q 'OSTLER_POST_RESET_RECLAIM_KB' <<< "$outc" && ok "CHECKPOINT: stale external baseline env refuses before preflight and names the replacement" || bad "CHECKPOINT: stale env rc=$rcc: $outc"
 
 # ---- WIRING ----
 l1="$(grep -n 'COLD_MODE=before' "$TTYWALK" | head -1 | cut -d: -f1)"

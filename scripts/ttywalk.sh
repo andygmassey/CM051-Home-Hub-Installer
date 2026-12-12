@@ -172,6 +172,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$HOST" ]] || die "--host is required (user@host)"
+if [[ -n "${OSTLER_POST_RESET_BASELINE_KB:-}" ]]; then
+    die "OSTLER_POST_RESET_BASELINE_KB is superseded; use OSTLER_POST_RESET_RECLAIM_KB through Studio --cold-reset-reclaim so the baseline is captured at reset entry"
+fi
 if [[ -n "${OSTLER_POST_RESET_RECLAIM_KB:-}" && "$DO_RESET" -ne 1 ]]; then
     die "OSTLER_POST_RESET_RECLAIM_KB requires --reset; a no-reset walk cannot claim a post-reset checkpoint"
 fi
