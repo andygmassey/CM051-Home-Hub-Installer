@@ -130,16 +130,18 @@ check "known failure and unmeasured coverage are named" $?
 check "run and instrument identity survive the kill" $?
 [ "$(field "$RECORD" artefact_sha256)" = "$ARTEFACT" ] && [ "$(field "$RECORD" box_fp)" = "$EXPECTED_BOX_FP" ]
 check "known artefact and box identity survive an unavailable box re-hash" $?
-field "$RECORD" version_source | grep -q 'saved by ttywalk.*box could not remeasure'
+grep -q 'saved by ttywalk.*box could not remeasure' <<< "$(field "$RECORD" version_source)"
 check "the saved version is not mislabelled as a fresh box measurement after the link drops" $?
 [ "$(field "$RECORD" coverage_complete)" != yes ]
 check "coverage is explicitly incomplete" $?
-if grep -q 'stub@example.invalid' "$RECORD" || grep -q "$WORK/home" "$RECORD"; then
-    bad "the public record contains a raw host or home path"
+if grep -q 'stub@example.invalid' "$RECORD"; then
+    bad "the public record contains a raw host"
+elif grep -q "$WORK/home" "$RECORD"; then
+    bad "the public record contains a raw home path"
 else
     ok "the recovery record retains host and path privacy"
 fi
-if find "$FAKE/walks" -name '*.tmp.*' -print -quit | grep -q .; then
+if [ -n "$(find "$FAKE/walks" -name '*.tmp.*' -print -quit)" ]; then
     bad "an atomic temporary record was left as canonical clutter"
 else
     ok "the canonical record was atomically renamed"
@@ -186,7 +188,7 @@ OSTLER_POST_WALK_QA="$FAKE/scripts/post_walk_qa.sh" \
 [ "$?" -eq 0 ] && [ "$(field "$RECORD" verdict)" = FAILED ] && \
     [ "$(field "$RECORD" failed_probe)" = beta_probe ]
 check "a partial manifest log contributes its named failure to the canonical adjudication" $?
-field "$RECORD" not_measured_coverage | grep -q 'interrupted before its closing summary'
+grep -q 'interrupted before its closing summary' <<< "$(field "$RECORD" not_measured_coverage)"
 check "unfinished manifest coverage is named rather than treated as complete" $?
 [ "$(grep -c . "$STUB_CALLS")" = "$CALLS_BEFORE" ]
 check "partial manifest recovery also runs no probe" $?
