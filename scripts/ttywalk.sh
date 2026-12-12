@@ -172,8 +172,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$HOST" ]] || die "--host is required (user@host)"
-if [[ -n "${OSTLER_POST_RESET_BASELINE_KB:-}" && "$DO_RESET" -ne 1 ]]; then
-    die "OSTLER_POST_RESET_BASELINE_KB requires --reset; a no-reset walk cannot claim a post-reset checkpoint"
+if [[ -n "${OSTLER_POST_RESET_RECLAIM_KB:-}" && "$DO_RESET" -ne 1 ]]; then
+    die "OSTLER_POST_RESET_RECLAIM_KB requires --reset; a no-reset walk cannot claim a post-reset checkpoint"
 fi
 
 # ARGUMENT-TIME, before any ssh: an unknown language is a usage error.
@@ -738,7 +738,19 @@ printf '%s\n' "$_tcc_declared" | while IFS= read -r _l; do say "$_l"; done
 # asserts the disk is gone, which removes every store whatever the uninstaller
 # did, so a separate opt-in wipe only duplicated it. On the cold box the launch
 # directive walks there is no graph to dump. The flag remains an alias.
-
+# ── RESET-ENTRY BASELINE: after every Studio/ttywalk preflight, before teardown ──
+# Capture on the walk box at the last possible pre-reset point. Earlier setup
+# drift is therefore part of CURRENT, not a post-reset reclaim shortfall.
+if (( DO_RESET == 1 )) && [[ -n "${OSTLER_POST_RESET_RECLAIM_KB:-}" ]]; then
+    _checkpoint_script="$(dirname "${BASH_SOURCE[0]}")/walk_post_reset_disk_checkpoint.sh"
+    [[ -f "$_checkpoint_script" ]] || die "post-reset checkpoint script is missing: ${_checkpoint_script}"
+    _pre_reset_free="$("${SSH[@]}" 'df -k "$HOME" 2>/dev/null | awk "NR==2{print \$4}"')" \
+        || die "could not measure reset-entry free space; refusing to reset"
+    _post_reset_baseline="$(bash "$_checkpoint_script" baseline "$_pre_reset_free" "$OSTLER_POST_RESET_RECLAIM_KB")" \
+        || die "could not construct the reset-entry disk baseline; refusing to reset"
+    printf 'RESET-ENTRY DISK BASELINE: current %s KiB + measured reclaim %s KiB = projected %s KiB\n' \
+        "$_pre_reset_free" "$OSTLER_POST_RESET_RECLAIM_KB" "$_post_reset_baseline"
+fi
 
 # ── COLD PROOF, step 1 of 2 (v1.0.129 walk): count BEFORE any teardown ──
 # The v1.0.129 reset was not cold: 123,775 files under
@@ -1133,14 +1145,12 @@ if (( DO_RESET == 1 )); then
     fi
 fi
 
-if (( DO_RESET == 1 )) && [[ -n "${OSTLER_POST_RESET_BASELINE_KB:-}" ]]; then
+if (( DO_RESET == 1 )) && [[ -n "${OSTLER_POST_RESET_RECLAIM_KB:-}" ]]; then
     rule "POST-RESET DISK CHECKPOINT (before staging or installation)"
-    _checkpoint_script="$(dirname "${BASH_SOURCE[0]}")/walk_post_reset_disk_checkpoint.sh"
-    [[ -f "$_checkpoint_script" ]] || die "post-reset checkpoint script is missing: ${_checkpoint_script}"
     _post_reset_free="$("${SSH[@]}" 'df -k "$HOME" 2>/dev/null | awk "NR==2{print \$4}"')" \
         || die "could not measure post-reset free space; refusing to stage or install"
-    bash "$_checkpoint_script" "$OSTLER_POST_RESET_BASELINE_KB" "$_post_reset_free" \
-        || die "post-reset free space did not meet the projected baseline; refusing to stage or install"
+    bash "$_checkpoint_script" "$_post_reset_baseline" "$_post_reset_free" \
+        || die "post-reset free space did not meet the projected reset-entry baseline; refusing to stage or install"
 fi
 
 # ── Stage: the REPO by default, or the ARTEFACT with --from-dmg ──────
