@@ -30,6 +30,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SUBJECT="${COLD_WIPE_SH:-$REPO/scripts/walk_cold_wipe_state.sh}"
 ALLOW="$REPO/scripts/walk_cold_allowlist.tsv"
 TTYWALK="$REPO/scripts/ttywalk.sh"
+CHECKPOINT="$REPO/scripts/walk_post_reset_disk_checkpoint.sh"
 PASS=0; FAIL=0
 ok()  { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }
 bad() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
@@ -168,12 +169,28 @@ outn="$(FAKE_HOME="$H7" bash "$WORK/glue.sh" 2>&1)"; rcn=$?
 unplant "$H7"
 [ "$rcn" = 9 ] && grep -q 'DIE: cold proof: NOT COLD' <<< "$outn" && ok "GLUE: a planted survivor makes the driver die before staging" || bad "GLUE: planted rc=$rcn: $outn"
 
+# ---- POST-RESET DISK CHECKPOINT ----
+[ -f "$CHECKPOINT" ] || { echo "CANNOT-RUN: missing $CHECKPOINT" >&2; exit 2; }
+/bin/bash -n "$CHECKPOINT" || { echo "CANNOT-RUN: checkpoint does not parse" >&2; exit 2; }
+outc="$(bash "$CHECKPOINT" 1000 1000 2>&1)"; rcc=$?
+[ "$rcc" = 0 ] && grep -q 'PASS: actual 1000 KiB' <<< "$outc" && ok "CHECKPOINT: equality passes" || bad "CHECKPOINT: equality rc=$rcc: $outc"
+outc="$(bash "$CHECKPOINT" 1000 1001 2>&1)"; rcc=$?
+[ "$rcc" = 0 ] && ok "CHECKPOINT: additional headroom passes" || bad "CHECKPOINT: above rc=$rcc"
+outc="$(bash "$CHECKPOINT" 1000 999 2>&1)"; rcc=$?
+[ "$rcc" = 1 ] && grep -q 'below projected baseline' <<< "$outc" && ok "CHECKPOINT: underperforming reclaim refuses before staging" || bad "CHECKPOINT: below rc=$rcc: $outc"
+outc="$(bash "$CHECKPOINT" nope 1000 2>&1)"; rcc=$?
+[ "$rcc" = 2 ] && ok "CHECKPOINT: a non-numeric projection is CANNOT-RUN, never a pass" || bad "CHECKPOINT: invalid rc=$rcc"
+outc="$(OSTLER_POST_RESET_BASELINE_KB=1000 bash "$TTYWALK" --host synthetic.invalid 2>&1)"; rcc=$?
+[ "$rcc" = 2 ] && grep -q 'requires --reset' <<< "$outc" && ok "CHECKPOINT: a no-reset walk cannot claim the checkpoint" || bad "CHECKPOINT: no-reset rc=$rcc: $outc"
+
 # ---- WIRING ----
 l1="$(grep -n 'COLD_MODE=before' "$TTYWALK" | head -1 | cut -d: -f1)"
 l2="$(grep -n 'DO_RESET" -eq 1 \]\]; then' "$TTYWALK" | head -1 | cut -d: -f1)"
 l3="$(grep -n 'COLD_MODE=wipe' "$TTYWALK" | head -1 | cut -d: -f1)"
 l4="$(grep -n '^# ── Stage: the REPO by default' "$TTYWALK" | head -1 | cut -d: -f1)"
+lc="$(grep -n 'bash "\$_checkpoint_script"' "$TTYWALK" | head -1 | cut -d: -f1)"
 [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ -n "$l4" ] && [ "$l1" -lt "$l2" ] && [ "$l3" -lt "$l4" ] && ok "WIRING: count runs before the reset block (line $l1 < $l2), wipe before staging (line $l3 < $l4)" || bad "WIRING: order wrong ($l1 $l2 $l3 $l4)"
+[ -n "$lc" ] && [ "$l3" -lt "$lc" ] && [ "$lc" -lt "$l4" ] && ok "WIRING: checkpoint runs after cold proof and before staging (line $l3 < $lc < $l4)" || bad "WIRING: checkpoint order wrong ($l3 $lc $l4)"
 grep -q 'walk-cold-run' "$TTYWALK" && grep -q "walk-cold" "$REPO/scripts/post_walk_qa.sh" && ok "WIRING: ttywalk consumes the run file and post_walk_qa reads it" || bad "WIRING: marker not consumed"
 /bin/bash -n "$TTYWALK" && ok "ttywalk.sh parses" || bad "ttywalk.sh does not parse"
 

@@ -172,6 +172,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$HOST" ]] || die "--host is required (user@host)"
+if [[ -n "${OSTLER_POST_RESET_BASELINE_KB:-}" && "$DO_RESET" -ne 1 ]]; then
+    die "OSTLER_POST_RESET_BASELINE_KB requires --reset; a no-reset walk cannot claim a post-reset checkpoint"
+fi
 
 # ARGUMENT-TIME, before any ssh: an unknown language is a usage error.
 if [[ "$WALK_TIER" != "full" && "$WALK_TIER" != "smoke" ]]; then
@@ -1128,6 +1131,16 @@ if (( DO_RESET == 1 )); then
     if ! "${SSH[@]}" "COLD_MODE=wipe COLD_ALLOWLIST_B64=${_cold_b64} /bin/bash -s" < "$_cold_script" 2>&1; then
         die "cold proof: NOT COLD, files survived the wipe outside the allowlist (see above); refusing to stage or walk"
     fi
+fi
+
+if (( DO_RESET == 1 )) && [[ -n "${OSTLER_POST_RESET_BASELINE_KB:-}" ]]; then
+    rule "POST-RESET DISK CHECKPOINT (before staging or installation)"
+    _checkpoint_script="$(dirname "${BASH_SOURCE[0]}")/walk_post_reset_disk_checkpoint.sh"
+    [[ -f "$_checkpoint_script" ]] || die "post-reset checkpoint script is missing: ${_checkpoint_script}"
+    _post_reset_free="$("${SSH[@]}" 'df -k "$HOME" 2>/dev/null | awk "NR==2{print \$4}"')" \
+        || die "could not measure post-reset free space; refusing to stage or install"
+    bash "$_checkpoint_script" "$OSTLER_POST_RESET_BASELINE_KB" "$_post_reset_free" \
+        || die "post-reset free space did not meet the projected baseline; refusing to stage or install"
 fi
 
 # ── Stage: the REPO by default, or the ARTEFACT with --from-dmg ──────
