@@ -459,21 +459,28 @@ CONF=$(_cs_q "${_CS_STORE_CONF_PATH}")
 if [ -z \"\$CONF\" ] || [ ! -r \"\$CONF\" ]; then printf 'NO-CONF %s\n' \"\$CONF\"; exit 4; fi
 K=\"-K \$CONF\"
 Q=$(_cs_q "${_CS_QDRANT}")
-p=\$($(_cs_q "${_CS_CURL}") -sS --noproxy '*' -m 20 \$K \"\$Q/collections/conversations\" 2>/dev/null \\
+p=\$($(_cs_q "${_CS_CURL}") -sS --noproxy '*' -m 20 \$K -w '\\n__HTTP__%{http_code}' \"\$Q/collections/conversations\" 2>/dev/null \\
   | python3 -c 'import json,sys
+raw=sys.stdin.read(); body,sep,code=raw.rpartition(\"\\n__HTTP__\")
 try:
-    print(json.load(sys.stdin)[\"result\"][\"points_count\"])
+    if not sep: print(\"HTTP_MISSING\")
+    elif not code.startswith(\"2\"): print(\"HTTP_\"+code)
+    else: print(json.loads(body)[\"result\"][\"points_count\"])
 except Exception:
-    print(\"x\")' 2>/dev/null)
+    print(\"HTTP_\"+(code if sep else \"MISSING\")+\"_INVALID\")' 2>/dev/null)
 m=\$($(_cs_q "${_CS_CURL}") -sS --noproxy '*' -m 20 \$K -X POST \\
   -H 'Content-Type: application/json' \\
+  -w '\\n__HTTP__%{http_code}' \\
   --data '{\"exact\": true, \"filter\": {\"must\": [{\"key\": \"conversation_id\", \"match\": {\"value\": \"${CONVERSATION_SEED_ID}\"}}]}}' \\
   \"\$Q/collections/conversations/points/count\" 2>/dev/null \\
   | python3 -c 'import json,sys
+raw=sys.stdin.read(); body,sep,code=raw.rpartition(\"\\n__HTTP__\")
 try:
-    print(json.load(sys.stdin)[\"result\"][\"count\"])
+    if not sep: print(\"HTTP_MISSING\")
+    elif not code.startswith(\"2\"): print(\"HTTP_\"+code)
+    else: print(json.loads(body)[\"result\"][\"count\"])
 except Exception:
-    print(\"x\")' 2>/dev/null)
+    print(\"HTTP_\"+(code if sep else \"MISSING\")+\"_INVALID\")' 2>/dev/null)
 printf 'POINTS %s MINE %s\n' \"\${p:-x}\" \"\${m:-x}\"
 " 2>/dev/null
 }
@@ -506,23 +513,31 @@ CONF=$(_cs_q "${_CS_STORE_CONF_PATH}")
 # 'the store says no'.
 if [ -z \"\$CONF\" ] || [ ! -r \"\$CONF\" ]; then printf 'NO-CONF %s\n' \"\$CONF\"; exit 4; fi
 K=\"-K \$CONF\"
-a=\$($(_cs_q "${_CS_CURL}") -sS --noproxy '*' -m 20 \"$(printf '%s' "${_CS_API}")/api/v1/topics\" 2>/dev/null \\
+a=\$($(_cs_q "${_CS_CURL}") -sS --noproxy '*' -m 20 -w '\\n__HTTP__%{http_code}' \"$(printf '%s' "${_CS_API}")/api/v1/topics\" 2>/dev/null \\
   | python3 -c 'import json,sys
+raw=sys.stdin.read(); body,sep,code=raw.rpartition(\"\\n__HTTP__\")
 try:
-    d = json.load(sys.stdin)
-    print(d[\"count\"] if isinstance(d.get(\"count\"), int) else len(d[\"topics\"]))
+    if not sep: print(\"HTTP_MISSING\")
+    elif not code.startswith(\"2\"): print(\"HTTP_\"+code)
+    else:
+        d = json.loads(body)
+        print(d[\"count\"] if isinstance(d.get(\"count\"), int) else len(d[\"topics\"]))
 except Exception:
-    print(\"x\")' 2>/dev/null)
+    print(\"HTTP_\"+(code if sep else \"MISSING\")+\"_INVALID\")' 2>/dev/null)
 q='SELECT (COUNT(?t) AS ?n) WHERE { ?t a <${_CS_PWG_NS}ConversationTopic> }'
 s=\$($(_cs_q "${_CS_CURL}") -sS --noproxy '*' -m 20 \$K \\
   -H 'Content-Type: application/sparql-query' \\
   -H 'Accept: application/sparql-results+json' \\
+  -w '\\n__HTTP__%{http_code}' \\
   --data-binary \"\$q\" $(_cs_q "${_CS_OXIGRAPH}") 2>/dev/null \\
   | python3 -c 'import json,sys
+raw=sys.stdin.read(); body,sep,code=raw.rpartition(\"\\n__HTTP__\")
 try:
-    print(json.load(sys.stdin)[\"results\"][\"bindings\"][0][\"n\"][\"value\"])
+    if not sep: print(\"HTTP_MISSING\")
+    elif not code.startswith(\"2\"): print(\"HTTP_\"+code)
+    else: print(json.loads(body)[\"results\"][\"bindings\"][0][\"n\"][\"value\"])
 except Exception:
-    print(\"x\")' 2>/dev/null)
+    print(\"HTTP_\"+(code if sep else \"MISSING\")+\"_INVALID\")' 2>/dev/null)
 printf 'TOPICS_API %s TOPICS_SPARQL %s\n' \"\${a:-x}\" \"\${s:-x}\"
 " 2>/dev/null
 }
@@ -768,13 +783,15 @@ conversation_seed_apply() {
     # been misled by exactly that collapse before.
     _cs_verdict() {
         case "$1" in
-            x|'') printf 'UNREADABLE' ;;
+            x|''|HTTP_*) printf 'UNREADABLE' ;;
             0)    printf 'EMPTY' ;;
             *)    printf 'POPULATED' ;;
         esac
     }
     _cs_v_conv="$(_cs_verdict "${CONVERSATION_SEED_POINTS}")"
-    if [ "${CONVERSATION_SEED_TOPICS_API}" = "x" ] || [ "${CONVERSATION_SEED_TOPICS_SPARQL}" = "x" ]; then
+    if [ "${CONVERSATION_SEED_TOPICS_API}" = "x" ] || [ "${CONVERSATION_SEED_TOPICS_SPARQL}" = "x" ] \
+        || [[ "${CONVERSATION_SEED_TOPICS_API}" == HTTP_* ]] \
+        || [[ "${CONVERSATION_SEED_TOPICS_SPARQL}" == HTTP_* ]]; then
         _cs_v_top="UNREADABLE"
     elif [ "${CONVERSATION_SEED_TOPICS_API}" -gt 0 ] 2>/dev/null && [ "${CONVERSATION_SEED_TOPICS_SPARQL}" -gt 0 ] 2>/dev/null; then
         _cs_v_top="POPULATED"
