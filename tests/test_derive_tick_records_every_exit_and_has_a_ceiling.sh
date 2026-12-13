@@ -324,7 +324,8 @@ tick OSTLER_STATE_DIR="${O}/workspace" OSTLER_INGEST_LOCK="$SLOT" OSTLER_SLOT_ST
 DERIVE_PID=$!
 derive_ran=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    if [ -f "${O}/runs.log" ]; then derive_ran=1; break; fi
+    if [ -f "${O}/runs.log" ] && [ "$(field outcome)" = "written" ]; then derive_ran=1; break; fi
+    kill -0 "$DERIVE_PID" 2>/dev/null || break
     sleep 1
 done
 kill "$DERIVE_PID" "$WIKI_PID" 2>/dev/null || true
