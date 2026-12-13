@@ -143,6 +143,11 @@ if kill -0 "$LPID" 2>/dev/null; then
 else
     no "(2a) the launcher exited while the slot was still held, so it gave up"
 fi
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    grep -q 'slot held by' "$LOG" && break
+    kill -0 "$LPID" 2>/dev/null || break
+    sleep 1
+done
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
 rm -rf "$SLOT" 2>/dev/null || true
 wait "$LPID" 2>/dev/null; brc=$?
