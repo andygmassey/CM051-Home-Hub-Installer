@@ -26,8 +26,10 @@
 #      count, last_completed_at), so last_run_at does not move on a deferral.
 #   5  12h: a last pass 13h ago forces; NEGATIVE: 11h ago defers.
 #   6  an operator Pause is never overridden, even past the ceiling.
-#   7  the ingest slot is never bypassed: ceiling reached + slot busy = yielded,
-#      runner not invoked, the after-import marker kept.
+#   7  the ingest slot is never bypassed: an ordinary busy tick yields, keeps
+#      the after-import marker, and the next free tick runs through the slot.
+#  7b  six busy ticks do not become indefinite starvation: the next tick keeps
+#      acquiring until the synthetic holder releases, then the runner executes.
 #   8  the after-import marker forces one pass and is consumed.
 #   8b an empty pass never becomes last_completed_at, on upgrade or a live tick.
 #   9  no venv writes cannot_start; a runner that leaves no record is recorded
@@ -232,21 +234,45 @@ case "$(field reason)" in paused*) ok "reason: $(field reason)" ;; *) bad "reaso
 echo "7: the ingest slot is never bypassed"
 new_box b7
 mkdir -p "${O}/state"
-printf 'consecutive=5\nstreak_started_epoch=1\n' > "${O}/state/derive-preferences-tick.state"
 : > "${O}/state/derive-preferences.after-import"
 cat > "${H}/.ostler/lib/ostler-ingest-slot.sh" <<'EOF'
 ostler_slot_acquire() { return 1; }
 ostler_slot_run() { echo "slot_run $*" >> "${OSTLER_DIR}/slot.log"; "$@"; }
 EOF
 tick
-[ "$(runs)" = "0" ] && ok "ceiling reached, slot busy: runner not invoked" || bad "runner invoked $(runs) time(s) past a busy slot"
-[ "$(field outcome)" = "yielded" ] && [ "$(field consecutive)" = "6" ] && ok "outcome yielded, consecutive 6" \
+[ "$(runs)" = "0" ] && ok "ordinary busy tick: runner not invoked" || bad "runner invoked $(runs) time(s) past a busy slot"
+[ "$(field outcome)" = "yielded" ] && [ "$(field consecutive)" = "1" ] && ok "outcome yielded, consecutive 1" \
     || bad "outcome '$(field outcome)' consecutive '$(field consecutive)'"
 [ -f "${O}/state/derive-preferences.after-import" ] && ok "import marker kept for the next tick" || bad "import marker consumed with no pass"
 printf 'ostler_slot_acquire() { return 0; }\nostler_slot_run() { echo "slot_run $*" >> "${OSTLER_DIR}/slot.log"; "$@"; }\n' > "${H}/.ostler/lib/ostler-ingest-slot.sh"
 tick
 grep -q 'slot_run .*taskpolicy -b .*derive_runner' "${O}/slot.log" 2>/dev/null && ok "slot free: the forced pass ran THROUGH ostler_slot_run" \
     || bad "slot log: $(cat "${O}/slot.log" 2>/dev/null)"
+
+echo "7b: repeated slot yields end in a pass without bypassing the slot"
+new_box b7b
+mkdir -p "${O}/state"
+printf 'consecutive=6\nstreak_started_epoch=1\n' > "${O}/state/derive-preferences-tick.state"
+echo "0.10" > "${H}/load"
+cat > "${H}/.ostler/lib/ostler-ingest-slot.sh" <<'EOF'
+ostler_slot_acquire() {
+    local n=0
+    [ ! -f "${OSTLER_DIR}/acquires" ] || read -r n < "${OSTLER_DIR}/acquires"
+    n=$((n + 1))
+    printf '%s\n' "$n" > "${OSTLER_DIR}/acquires"
+    [ "$n" -ge 3 ]
+}
+ostler_slot_run() { echo "slot_run $*" >> "${OSTLER_DIR}/slot.log"; "$@"; }
+EOF
+tick OSTLER_SLOT_POLL_SECS=0
+[ "$(cat "${O}/acquires" 2>/dev/null)" = "3" ] && ok "the starved tick reacquired twice before the synthetic release" \
+    || bad "slot acquisitions: $(cat "${O}/acquires" 2>/dev/null || echo 0), wanted 3"
+[ "$(runs)" = "1" ] && [ "$(field outcome)" = "written" ] && ok "eventual execution: the runner completed after the release" \
+    || bad "after release: runs=$(runs) outcome='$(field outcome)'"
+grep -q 'slot_run .*derive_runner' "${O}/slot.log" 2>/dev/null && ok "the eventual pass still ran THROUGH ostler_slot_run" \
+    || bad "eventual pass bypassed the slot: $(cat "${O}/slot.log" 2>/dev/null)"
+grep -q 'slot ceiling reached (6 ticks in a row with no pass)' "${O}/logs/derive-preferences.log" \
+    && ok "the log names the starvation ceiling" || bad "no slot-ceiling line in the derive log"
 
 echo "8: the after-import marker forces one pass and is consumed"
 new_box b8
