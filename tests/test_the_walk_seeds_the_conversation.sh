@@ -156,21 +156,30 @@ STUB
 # $root/stub, and RECORDS every request so the forget's delete keys can be
 # read back out rather than assumed.
 printf '%s\n' "\$*" >> "$root/stub/curl.log"
-url=""; data=""; prev=""
+url=""; data=""; prev=""; writeout=0
+status=200
+[ ! -f "$root/stub/http_status" ] || status="\$(cat "$root/stub/http_status")"
+transport=0; [ ! -f "$root/stub/transport_failure" ] || transport=1
 for a in "\$@"; do
-    case "\$a" in http://*) url="\$a" ;; esac
+    case "\$a" in http://*) url="\$a" ;; -w) writeout=1 ;; esac
     case "\$prev" in --data|--data-binary) data="\$a" ;; esac
     prev="\$a"
 done
 printf '%s\n' "\$data" >> "$root/stub/data.log"
-case "\$url" in
-    */collections/conversations) cat "$root/stub/qdrant_collection.json" ;;
-    */points/count)              cat "$root/stub/qdrant_count.json" ;;
-    */points/delete*)            printf '{"status":"ok"}\n' ;;
-    */api/v1/topics)             cat "$root/stub/topics_api.json" ;;
-    */update)                    printf '' ;;
-    */query)                     cat "$root/stub/sparql_count.json" ;;
-esac
+if [ "\$transport" -eq 0 ]; then
+    case "\$url" in
+        */collections/conversations) cat "$root/stub/qdrant_collection.json" ;;
+        */points/count)              cat "$root/stub/qdrant_count.json" ;;
+        */points/delete*)            printf '{"status":"ok"}\n' ;;
+        */api/v1/topics)             cat "$root/stub/topics_api.json" ;;
+        */update)                    printf '' ;;
+        */query)                     cat "$root/stub/sparql_count.json" ;;
+    esac
+else
+    status=000
+fi
+[ "\$writeout" -eq 0 ] || printf '\n__HTTP__%s' "\$status"
+[ "\$transport" -eq 0 ] || exit 7
 exit 0
 STUB
     chmod +x "$root/bin/curl"
@@ -375,6 +384,20 @@ printf 'not json\n' > "$B_UNRD/stub/sparql_count.json"
 out5b="$(run_apply "$LIB" "$B_UNRD")"
 grep -q 'READ-BACK topics         UNREADABLE' <<< "$out5b" && grep -q 'CANNOT-RUN' <<< "$out5b"
 arm "a store that did not answer is UNREADABLE and CANNOT-RUN, never a count of zero" $? "$out5b"
+
+B_HTTP="$WORK/http-status"; make_box "$B_HTTP" 0 yes; set_counts "$B_HTTP" 1 1 2 2
+printf '401\n' > "$B_HTTP/stub/http_status"
+out_http="$(run_apply "$LIB" "$B_HTTP")"
+grep -q 'READ-BACK conversations  UNREADABLE points_count=HTTP_401' <<< "$out_http" \
+    && grep -q 'READ-BACK topics         UNREADABLE api=HTTP_401 sparql=HTTP_401' <<< "$out_http"
+arm "HTTP 401 is preserved on every read-back and classified UNREADABLE" $? "$out_http"
+
+B_TRANSPORT="$WORK/transport"; make_box "$B_TRANSPORT" 0 yes; set_counts "$B_TRANSPORT" 1 1 2 2
+: > "$B_TRANSPORT/stub/transport_failure"
+out_transport="$(run_apply "$LIB" "$B_TRANSPORT")"
+grep -q 'READ-BACK conversations  UNREADABLE points_count=HTTP_000' <<< "$out_transport" \
+    && grep -q 'READ-BACK topics         UNREADABLE api=HTTP_000 sparql=HTTP_000' <<< "$out_transport"
+arm "transport failure preserves HTTP 000 and is not a zero or a store response" $? "$out_transport"
 
 # ---------------------------------------------------------------------------
 printf -- '\n-- 6. a zero usage journal is a FINDING, never a CANNOT-RUN --\n'
