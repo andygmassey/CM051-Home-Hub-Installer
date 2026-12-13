@@ -885,6 +885,9 @@ run_probe() {
     # keyless 401 reads as "enforced, no key, not measured" and not as a vague
     # "1 of 2 surfaces readable". Exits on 000/401.
     _ox_adjudicate "oxigraph people count"
+    probe_note "oxigraph SPARQL count : $oxi"
+    probe_note "doctor api count      : $doc"
+    case "$oxi" in ''|*[!0-9]*) : ;; *) note_breakdown "$(count_oxigraph_breakdown)" "$oxi" "$doc" ;; esac
 
     local readable=0
     for v in "$oxi" "$doc"; do [ "$v" != "UNAVAILABLE" ] && readable=$((readable + 1)); done
@@ -943,9 +946,6 @@ run_probe() {
         fi
         [ "$_pair" = "$_pre_pair" ] || probe_note "counts moved ${_pre_pair} -> ${_pair} while the embed queue drained; the later, stable pair is the one graded"
     fi
-    probe_note "oxigraph SPARQL count : $oxi"
-    probe_note "doctor api count      : $doc"
-    case "$oxi" in ''|*[!0-9]*) : ;; *) note_breakdown "$(count_oxigraph_breakdown)" "$oxi" "$doc" ;; esac
 
     # ── WHY, NOT JUST WHETHER (CM041 #162) ───────────────────────────
     #
