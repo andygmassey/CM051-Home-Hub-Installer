@@ -73,6 +73,7 @@ printf -- '--- the walk-record tests, run with HOME = the sentinel and no isolat
 TARGETS="
 scripts/tests/test_the_early_pass_rechecks_last_walks_failures.sh
 tests/test_a_completed_walk_records_itself.sh
+tests/test_an_aborted_walk_is_adjudicated.sh
 tests/test_a_pairing_reader_runs_before_the_pairing_mutator.sh
 tests/test_a_writing_probe_declares_it_and_is_never_promoted.sh
 tests/test_a_broken_probe_blocks_the_promote.sh

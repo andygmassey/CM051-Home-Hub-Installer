@@ -69,7 +69,9 @@
 #   scripts/record_walk.sh, which runs the probe suite and writes
 #   walks/<version>.tsv -- the launch directive's deliverable, and the file
 #   scripts/verify_walk_record.sh reads. Until 2026-09-23 nothing did, and two
-#   walks on real hardware left no evidence any gate could read.
+#   walks on real hardware left no evidence any gate could read. An EXIT before
+#   the normal recorder hand-off now invokes record_walk.sh --abnormal against
+#   the same run ID, so a signal or shell failure is recorded without a re-walk.
 #
 #   --tier smoke|full    default full. full = everything; REQUIRED before any
 #                        console walk and any public tag. smoke = cold reset +
@@ -145,6 +147,8 @@ NO_EARLY_PASS=1
 WALK_LANG=""
 LANG_STAGED=0
 CONSOLE_WALK="${OSTLER_CONSOLE_WALK:-}"
+WALK_LAUNCHED=0
+WALK_RECORD_ATTEMPTED=0
 
 die() { printf 'CANNOT-RUN: %s\n' "$*" >&2; exit "$CANNOT_RUN"; }
 say() { printf '%s\n' "$*"; }
@@ -219,6 +223,14 @@ SSH=(ssh -o ConnectTimeout=10 -o BatchMode=yes "$HOST")
 # a second thing needing cleanup would have replaced it. Exit status is the
 # status of the exit that triggered it; this function never changes it.
 _ttywalk_on_exit() {
+    local _exit_rc=$?
+    if [[ "${WALK_LAUNCHED:-0}" -eq 1 && "${WALK_RECORD_ATTEMPTED:-0}" -eq 0 && "${NO_RECORD:-0}" -eq 0 ]]; then
+        local _record_args=(--host "$HOST" --walk-verdict "$CANNOT_RUN" --abnormal)
+        [[ -n "${ARTEFACT_VERSION:-}" ]] && _record_args+=(--version "v${ARTEFACT_VERSION#v}")
+        say "walk-record: abnormal ttywalk exit ${_exit_rc}; adjudicating the saved run before cleanup"
+        bash "${REPO_ROOT}/scripts/record_walk.sh" "${_record_args[@]}" || \
+            say "walk-record: CANNOT-RUN -- abnormal adjudication exited $?"
+    fi
     # Every step below is LOGGED, success or failure: a cleanup that prints
     # nothing cannot be told from one that never ran, and stderr is never
     # discarded. The temp dir is removed with rmdir only (it must be empty after
@@ -254,6 +266,7 @@ _ttywalk_on_exit() {
     fi
 }
 trap _ttywalk_on_exit EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -1635,6 +1648,11 @@ if [[ -n "$WALK_LANG" ]]; then
 fi
 
 # >>> launch (tests/test_ttywalk_lang_leg.sh sources this block: keep it self-contained)
+OSTLER_WALK_RUN_ID="ttywalk-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+export OSTLER_WALK_RUN_ID
+if [[ -n "${_wdm_sha:-}" ]]; then
+    export OSTLER_WALK_STAGED_ARTEFACT_SHA256="$_wdm_sha"
+fi
 # The ONE launcher of walk_drive.py. Both legs use this line; --lang adds only
 # OSTLER_LANG. Every other variable is passed on every leg.
 LANG_ENV=""
@@ -1646,7 +1664,8 @@ WALK_LAUNCH_CMD="cd '${REMOTE_DIR}' && \
     OSTLER_GUI=1 ${LANG_ENV}nohup python3 scripts/walk_drive.py > ttywalk.driver.out 2>&1 &
     echo started"
 # <<< launch
-"${SSH[@]}" "$WALK_LAUNCH_CMD" >/dev/null 2>&1
+"${SSH[@]}" "$WALK_LAUNCH_CMD" >/dev/null 2>&1 || die "could not launch walk_drive.py on the host; no walk started"
+WALK_LAUNCHED=1
 
 # Poll. A poll loop with no delay is not a wait.
 # IS THE BOX DOING WORK? Echoes "<free-kb> <live-worker-count>", or nothing
@@ -1853,6 +1872,7 @@ else
     # NOT in an && chain and NOT read through a pipe: 3 (DECLINED) and 2
     # (CANNOT-RUN) are both ordinary and must be told apart.
     RECORD_RC=0
+    WALK_RECORD_ATTEMPTED=1
     bash "${REPO_ROOT}/scripts/record_walk.sh" "${RECORD_ARGS[@]}" || RECORD_RC=$?
     if [[ "$RECORD_RC" -eq 2 && "${WALK_VERDICT:-}" == "$PASS" ]]; then
         say ""
