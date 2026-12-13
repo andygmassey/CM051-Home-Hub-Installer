@@ -1112,6 +1112,37 @@ GIT_GREP_TIMEOUT_SECONDS = 60
 # probe with headroom.
 BOX_WALK_PROBE_TIMEOUT_SECONDS = int(os.environ.get("OSTLER_BOX_WALK_PROBE_TIMEOUT_SECONDS", "600"))
 
+# Post-tag measurement-path bound audit, 2026-12-12. Operational TIMING rows
+# only: the primary runner has no outer per-probe cap; these are manifest-replay
+# caps. The reviewed current maxima are people_count_agreement 8875s primary and
+# a 9000.3s CANNOT-RUN at its 9000s ceiling; data_conservation 1803s against
+# 2100s; derived_preferences_reach_digest_and_tool 2104s against 600s;
+# settling_json_refreshes 1001s against 1120s; chat_latency_baseline 425s and
+# hub_screens_customer_read 336s against 600s. None supports a cut: the people
+# proof is already expiring, the derived-proof first-pass wait alone is 2100s.
+# The 2200/4500/4841/8875 people durations are wait-dominated, not O(n) count
+# slowdown: drain used a 4200s per-sighting window, reset when the awaiting set
+# grew (356 to 494; again at elapsed 6930/6960s), polled 30s, and had an 8400s
+# total cap. The stable pre-drain pair was discarded and re-read afterwards.
+# The probe now answers a stable agreeing pair before drain, while mismatch
+# disambiguation keeps the old drain path. The 9000s ceiling is unchanged.
+# Data and settling must outlive their own 1800s and 1000s waits, chat has five
+# 420s turn budgets, and customer read has 1800s crawl plus 720s diff budgets.
+# assistant_answers_grounded likewise stays at its declaration-derived 1800s,
+# not the smaller observed duration: four 420s turns plus 120s overhead fill it.
+#
+# Only the two outliers below have both a tight, multi-walk distribution and no
+# internal work wait. Each performs only its transport check and marker/file
+# reads. Primary plus non-reused manifest samples give care_rules n=12, max=2s
+# and converge_kill n=17, max=2s. Their cap is exactly 20 x that maximum, not a
+# claim that 600s was a measurement. An explicit global timeout env still wins.
+# Expiry remains CANNOT-RUN, never PASS/FAIL.
+BOX_WALK_MEASURED_TIMEOUT_SECONDS = {
+    "care_rules_present_in_workspace_agents_md": 20 * 2,
+    "converge_kill_is_recorded": 20 * 2,
+}
+BOX_WALK_MEASURED_TIMEOUT_FACTOR = 20
+
 # ── people_count_agreement's CAP IS PER-PROBE, AND IT SCALES WITH THE BOOK ──
 #
 # MEASURED: the customer's address book is about 8700 people. The flat
@@ -1872,6 +1903,8 @@ def check_box_walk_probe(entry: dict, ctx: dict) -> Result:
         _timeout_s = _data_conservation_timeout_seconds(
             _data_conservation_declared_budget(cm051_dir)
         )
+    elif "OSTLER_BOX_WALK_PROBE_TIMEOUT_SECONDS" not in os.environ:
+        _timeout_s = BOX_WALK_MEASURED_TIMEOUT_SECONDS.get(probe, _timeout_s)
     try:
         result = subprocess.run(
             ["/bin/bash", str(script)],
@@ -1948,6 +1981,16 @@ def check_box_walk_probe(entry: dict, ctx: dict) -> Result:
                           f"probe, it is an unrun one. Re-run it directly with no cap, or "
                           f"raise OSTLER_BOX_WALK_SETTLING_JSON_TIMEOUT_SECONDS, to get its "
                           f"verdict. full_output={evidence_path}",
+                          entry.get("source_pr", ""))
+        if (probe in BOX_WALK_MEASURED_TIMEOUT_SECONDS
+                and "OSTLER_BOX_WALK_PROBE_TIMEOUT_SECONDS" not in os.environ):
+            observed_max = _timeout_s // BOX_WALK_MEASURED_TIMEOUT_FACTOR
+            return Result(entry["id"], entry["title"], "box_walk_probe", "CANNOT-RUN",
+                          f"probe={probe} exceeded its measured-duration timeout of "
+                          f"{_timeout_s}s ({BOX_WALK_MEASURED_TIMEOUT_FACTOR}x the observed "
+                          f"maximum of {observed_max}s) and was killed. NOTHING was measured: "
+                          f"this is not a failing probe, it is an unrun one. Re-run it directly "
+                          f"with no cap to get its verdict. full_output={evidence_path}",
                           entry.get("source_pr", ""))
         return Result(entry["id"], entry["title"], "box_walk_probe", "CANNOT-RUN",
                       f"probe={probe} exceeded BOX_WALK_PROBE_TIMEOUT_SECONDS="
