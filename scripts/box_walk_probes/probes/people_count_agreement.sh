@@ -444,6 +444,24 @@ ${VISIBLE_PY}
 PYVISIBLE"
 }
 
+# Read the graded population once and retain every field for the caller. The
+# awaiting count is evidence about a later mismatch, not a prerequisite for an
+# already agreeing count. This function runs in the caller's shell on purpose.
+_read_visible_census() {
+    local vis
+    vis="$(read_visible)"
+    case "$vis" in
+        OK\ *) : ;;
+        NORULES\ *) probe_cannot_run "${vis#NORULES } -- the customer-visible counts cannot be taken without the shipped predicate, and the raw counts are not the same population (stubs), so nothing is compared" ;;
+        *) probe_cannot_run "the customer-visible count read did not complete: ${vis:-<empty answer>}" ;;
+    esac
+    set -- ${vis#OK }
+    _vo="$1"; _so="$2"; _ho="$3"; _no="$4"; _vq="$5"; _hq="$6"; _tq="$7"; _mo="${8:-0}"
+    _aw="${9:-}"
+    probe_note "customer-visible (people_rules.is_countable_person, imported; named and not merged away): oxigraph ${_vo} of ${_no} unmerged nodes (${_mo} merged-away Person nodes excluded), qdrant ${_vq} of ${_tq} points; stubs=${_so} (unnamed join anchors, allowed), hidden by the predicate: oxigraph ${_ho}, qdrant ${_hq}"
+    [ "$_vq" = "$doc" ] || probe_note "  note: the probe's own Qdrant count (${_vq}) differs from the doctor api count (${doc})"
+}
+
 # adjudicate <a> <b> <tolerance_pct> -> "AGREE|DISAGREE|INSUFFICIENT <detail>"
 adjudicate_counts() {
     local a="$1" b="$2" tol="$3"
@@ -634,7 +652,7 @@ _await_converge() {
     _CONVERGE_RESULT="EXPIRED ${_waited}"
 }
 
-# ── DO NOT READ WHILE THE EMBED QUEUE IS NON-EMPTY (v1.0.121 trial) ─────────
+# ── DRAIN DISAMBIGUATES A MISMATCH; IT DOES NOT DELAY AGREEMENT ─────────────
 #
 # MEASURED on the v1.0.121 trial: oxigraph 8937 vs Doctor 8837, a gap of 100.
 # One Person reached oxigraph at 15:35:15Z and Qdrant at 15:45:18Z, TEN MINUTES
@@ -643,8 +661,9 @@ _await_converge() {
 # MOVING for a minute or so, and a queue that drains in ten minutes looks
 # perfectly still for the first nine.
 #
-# So ask the queue, do not sample the numbers. There is no embed-queue length in
-# the product (searched: no spool, backlog or pending-embed counter anywhere in
+# So when the stable counts disagree, ask the queue before grading the gap. An
+# agreeing stable pair needs no such wait. There is no embed-queue length in the
+# product (searched: no spool, backlog or pending-embed counter anywhere in
 # vendor/ or install.sh), so the queue is OBSERVED, and the signal is NAMED:
 #
 #   PEOPLE_INDEX_DRAINED  =  the customer-visible graph people that have no
@@ -674,8 +693,8 @@ _await_converge() {
 #                                                alive, it just had not got
 #                                                to these people;
 #   marker or box clock unreadable            -> CANNOT-RUN (could not look).
-# Never PASS. The tolerance and the cap are NOT touched; this
-# changes WHEN the stores are read, never what counts as agreement.
+# Never PASS from this discriminator. The tolerance and cap are NOT touched.
+# The wait remains on the mismatch path; agreement returns before it.
 #
 # People with no name never get a vector by design. They are outside the
 # awaiting-embed set (the predicate hides them) and outside both counts: the
@@ -866,42 +885,67 @@ run_probe() {
     # keyless 401 reads as "enforced, no key, not measured" and not as a vague
     # "1 of 2 surfaces readable". Exits on 000/401.
     _ox_adjudicate "oxigraph people count"
-    # The embed queue must be drained before ANY customer-visible read. Held
-    # AFTER the auth/transport adjudication above, so a refused store still
-    # reports its own reason and not a wait.
-    local _dr _dr_token
-    _await_embed_drain; _dr="$_DRAIN_RESULT"; _dr_token="${_dr%% *}"
-    case "$_dr_token" in
-        DRAINED_EMPTY)  probe_note "embed queue: EMPTY (every customer-visible graph person has a vector) after ${_dr#* }s of waiting; reading now" ;;
-        DRAINED_BY_RUN) set -- ${_dr#* }
-                        probe_note "embed queue: ${2} customer-visible graph people STILL have no vector although people_index completed a run (last_success_at epoch ${3}) that began after they were first seen. That is not embed lag; it is read and graded as measured." ;;
-        EXPIRED)        set -- ${_dr#* }
-                        case "$(_indexer_staleness "$4" "${7:-}")" in
-                            STALE)
-                                probe_examined "$2" "customer-visible graph people with no vector after a ${1}s wait"
-                                probe_fail "the vector indexer is not running: ${2} customer-visible graph people still had no vector after ${1}s, and people_index.tsv last succeeded at epoch ${4} against a box clock of ${7}, more than 2 fda-rerun intervals (2 x ${FDA_RERUN_INTERVAL_S}s) ago. That is a dead indexer, a product defect, not embed lag. last_status=${3}, first seen waiting at epoch ${5}, hourly tick ${6#tick=}." ;;
-                        esac
-                        probe_examined 0 "people-count surfaces"
-                        probe_cannot_run "the embed queue never drained within ${1}s: ${2} customer-visible graph people still had no vector, people_index.tsv said last_status=${3} last_success_at(epoch)=${4}, first seen waiting at epoch ${5}, hourly tick ${6#tick=}. NO DRAIN SIGNAL ARRIVED, so the graph and the vector store were never comparable. Embed lag (a Person reached the graph ten minutes before its vector on the v1.0.121 trial) is not a disagreement and must not be recorded as one. The tolerance and the cap were not touched." ;;
-        *)              probe_examined 0 "people-count surfaces"
-                        probe_cannot_run "the embed queue could not be observed: ${_dr#* }. Without a drain signal the stores cannot be compared; nothing was measured." ;;
-    esac
-    # The drain can take minutes: the pair read before it is stale. Re-establish
-    # a stable pair, and say if it moved.
-    local _pre_pair="$_pair"
-    _await_stable_pair
-    if [ "$_stable" -ne 1 ]; then
-        probe_examined 0 "people-count surfaces"
-        probe_cannot_run "the embed queue drained but the two counts then never stopped moving within ${_swaited}s (last two readings ${_prev_pair} then ${_pair}). A verdict computed while the graph is still being written describes an instant, not the box."
-    fi
-    [ "$_pair" = "$_pre_pair" ] || probe_note "counts moved ${_pre_pair} -> ${_pair} while the embed queue drained; the later, stable pair is the one graded"
-    probe_note "oxigraph SPARQL count : $oxi"
-    probe_note "doctor api count      : $doc"
-    case "$oxi" in ''|*[!0-9]*) : ;; *) note_breakdown "$(count_oxigraph_breakdown)" "$oxi" "$doc" ;; esac
 
     local readable=0
     for v in "$oxi" "$doc"; do [ "$v" != "UNAVAILABLE" ] && readable=$((readable + 1)); done
     probe_examined "$readable" "of 2 people-count surfaces readable"
+
+    # A stable, agreeing pair answers the count question directly. Vector drain
+    # is needed only to interpret a DISAGREEMENT with people still awaiting
+    # vectors: that is how the v1.0.121 lag is kept separate from a real gap.
+    # An empty awaiting set makes a mismatch immediately gradable. This avoids
+    # discarding a good pair and waiting out a growing queue when the counts
+    # already agree. Unreadable and unstable inputs still refuse above or here.
+    local _skip_drain=0 _early _early_token
+    _read_visible_census
+    _early="$(adjudicate_counts "$_vo" "$doc" "$TOLERANCE_PCT")"
+    _early_token="${_early%% *}"
+    case "$_early_token" in
+        AGREE)
+            probe_note "stable paired census agrees; awaiting-vector count ${_aw:-unread} is not a prerequisite for this count verdict"
+            probe_pass "${_early#* }; customer-visible, stubs=${_so}; answered from the stable paired census without an embed-drain wait" ;;
+        INSUFFICIENT)
+            probe_cannot_run "${_early#* }" ;;
+        DISAGREE)
+            if [ "$_aw" = "0" ]; then
+                _skip_drain=1
+                probe_note "stable paired census disagrees and the awaiting-vector set is empty; grading the genuine mismatch without a drain wait"
+            fi
+            ;;
+    esac
+
+    # A disagreement with pending vectors retains the lag/drop discriminator.
+    local _dr _dr_token
+    if [ "$_skip_drain" -eq 0 ]; then
+        _await_embed_drain; _dr="$_DRAIN_RESULT"; _dr_token="${_dr%% *}"
+        case "$_dr_token" in
+            DRAINED_EMPTY)  probe_note "embed queue: EMPTY (every customer-visible graph person has a vector) after ${_dr#* }s of waiting; reading now" ;;
+            DRAINED_BY_RUN) set -- ${_dr#* }
+                            probe_note "embed queue: ${2} customer-visible graph people STILL have no vector although people_index completed a run (last_success_at epoch ${3}) that began after they were first seen. That is not embed lag; it is read and graded as measured." ;;
+            EXPIRED)        set -- ${_dr#* }
+                            case "$(_indexer_staleness "$4" "${7:-}")" in
+                                STALE)
+                                    probe_examined "$2" "customer-visible graph people with no vector after a ${1}s wait"
+                                    probe_fail "the vector indexer is not running: ${2} customer-visible graph people still had no vector after ${1}s, and people_index.tsv last succeeded at epoch ${4} against a box clock of ${7}, more than 2 fda-rerun intervals (2 x ${FDA_RERUN_INTERVAL_S}s) ago. That is a dead indexer, a product defect, not embed lag. last_status=${3}, first seen waiting at epoch ${5}, hourly tick ${6#tick=}." ;;
+                            esac
+                            probe_examined 0 "people-count surfaces"
+                            probe_cannot_run "the embed queue never drained within ${1}s: ${2} customer-visible graph people still had no vector, people_index.tsv said last_status=${3} last_success_at(epoch)=${4}, first seen waiting at epoch ${5}, hourly tick ${6#tick=}. NO DRAIN SIGNAL ARRIVED, so the graph and the vector store were never comparable. Embed lag (a Person reached the graph ten minutes before its vector on the v1.0.121 trial) is not a disagreement and must not be recorded as one. The tolerance and the cap were not touched." ;;
+            *)              probe_examined 0 "people-count surfaces"
+                            probe_cannot_run "the embed queue could not be observed: ${_dr#* }. Without a drain signal the stores cannot be compared; nothing was measured." ;;
+        esac
+        # The drain can take minutes: the pair read before it is stale. Re-establish
+        # a stable pair, and say if it moved.
+        local _pre_pair="$_pair"
+        _await_stable_pair
+        if [ "$_stable" -ne 1 ]; then
+            probe_examined 0 "people-count surfaces"
+            probe_cannot_run "the embed queue drained but the two counts then never stopped moving within ${_swaited}s (last two readings ${_prev_pair} then ${_pair}). A verdict computed while the graph is still being written describes an instant, not the box."
+        fi
+        [ "$_pair" = "$_pre_pair" ] || probe_note "counts moved ${_pre_pair} -> ${_pair} while the embed queue drained; the later, stable pair is the one graded"
+    fi
+    probe_note "oxigraph SPARQL count : $oxi"
+    probe_note "doctor api count      : $doc"
+    case "$oxi" in ''|*[!0-9]*) : ;; *) note_breakdown "$(count_oxigraph_breakdown)" "$oxi" "$doc" ;; esac
 
     # ── WHY, NOT JUST WHETHER (CM041 #162) ───────────────────────────
     #
@@ -934,25 +978,11 @@ run_probe() {
     # The verdict: CUSTOMER-VISIBLE counts, both sides through the one imported
     # predicate (see VISIBLE_PY). The raw pair above is the stability
     # instrument and stays printed; it is no longer what is graded.
-    local vis vo so ho no vq hq tq mo
-    vis="$(read_visible)"
-    case "$vis" in
-        OK\ *) : ;;
-        NORULES\ *) probe_cannot_run "${vis#NORULES } -- the customer-visible counts cannot be taken without the shipped predicate, and the raw counts are not the same population (stubs), so nothing is compared" ;;
-        *) probe_cannot_run "the customer-visible count read did not complete: ${vis:-<empty answer>}" ;;
-    esac
-    set -- ${vis#OK }
-    vo="$1"; so="$2"; ho="$3"; no="$4"; vq="$5"; hq="$6"; tq="$7"; mo="${8:-0}"
-    probe_note "customer-visible (people_rules.is_countable_person, imported; named and not merged away): oxigraph ${vo} of ${no} unmerged nodes (${mo} merged-away Person nodes excluded), qdrant ${vq} of ${tq} points; stubs=${so} (unnamed join anchors, allowed), hidden by the predicate: oxigraph ${ho}, qdrant ${hq}"
-
-    # v1.0.121: the GRAPH side (counted here) against the DOCTOR's number,
-    # which now applies the same definition to Qdrant (ical-server
-    # _wiki_people_count). Each store is counted by its own reader; the
-    # probe's own Qdrant scroll (${vq}) is printed as a cross-check only.
-    [ "$vq" = "$doc" ] || probe_note "  note: the probe's own Qdrant count (${vq}) differs from the doctor api count (${doc})"
+    # Re-read after a mismatch drain; the fast agreeing path has already exited.
+    _read_visible_census
     local r token detail
-    r="$(adjudicate_counts "$vo" "$doc" "$TOLERANCE_PCT")"
-    token="${r%% *}"; detail="${r#* }; customer-visible, stubs=${so}"
+    r="$(adjudicate_counts "$_vo" "$doc" "$TOLERANCE_PCT")"
+    token="${r%% *}"; detail="${r#* }; customer-visible, stubs=${_so}"
 
     case "$token" in
         DISAGREE)     probe_fail "people counts disagree: $detail (task #273).${_MCR_SUFFIX} A count is the simplest claim the product makes. STABILITY: the pair held for ${_STABILITY_WINDOW}s across ${STABILITY_RUNS} reads -- that BOUNDS the motion, it does not prove writing stopped, and a plateau of exactly this shape once produced a disagreement that vanished minutes later." ;;

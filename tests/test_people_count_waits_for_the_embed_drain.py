@@ -1,30 +1,26 @@
-"""people_count_agreement reads ONLY after the embed queue has drained (v1.0.121 trial).
+"""A stable paired census answers agreement without a vector-queue wait.
 
-Measured on the trial: oxigraph 8937 vs Doctor 8837, a gap of 100, was EMBED LAG
-during live ingest: one Person reached oxigraph at 15:35:15Z and Qdrant at
-15:45:18Z, ten minutes later. The probe's stability check asks whether the counts
-stopped MOVING for a minute or so, so it graded the lag as a disagreement.
+The v1.0.121 trial's 100-person gap was embed lag. A stable MISMATCH with vectors
+still pending therefore retains the drain discriminator: an empty awaiting set,
+or the writer's own marker saying a later run completed with people still
+missing, makes the gap gradable. No signal inside that mismatch bound is
+CANNOT-RUN. A stable AGREEING pair returns before the drain, including when an
+unrelated pending vector exists. The tolerance and cap are unchanged; every case
+here runs with cap 0.
 
-The named quiescence signal (see the probe, "DO NOT READ WHILE THE EMBED QUEUE IS
-NON-EMPTY"): the customer-visible graph people with no vector point is EMPTY, or
-the vector writer's own marker (people_index.tsv, last_status=ok, last_success_at
-strictly later than the first sighting) says a run that began after the sighting
-finished and they are still missing (a drop: graded, not waited on). No signal
-inside the bound is CANNOT-RUN. The tolerance and the cap are NOT touched: every
-case here runs with cap 0.
+The fast path is tested with zero-second stability polling, synthetic stores and
+a non-empty awaiting set. A real mismatch still fails, and unstable or unreadable
+inputs remain CANNOT-RUN. The historical filename is retained so the existing CI
+wiring still runs both the fast-path and drain-era controls.
 
-Real components: the shipped probe script run locally (no box), the shipped
-people_rules.py, the shipped _wiki_people_count loaded from ical-server.py (as in
-test_people_count_one_definition.py, whose stand-in Oxigraph / Qdrant / Doctor
-this reuses). The "writer" is a thread that adds the missing vector point and
-stamps people_index.tsv, exactly the two things the real fda-rerun tick does.
-Synthetic data only.
-
-PROBE_SUBJECT=<path> runs another copy of the probe (the trial tree's, for RED).
+Real components: the shipped probe, people_rules.py and _wiki_people_count, with
+stand-in Oxigraph, Qdrant and Doctor. The writer thread models the fda-rerun tick.
+Synthetic data only. PROBE_SUBJECT=<path> runs another copy for a red control.
 """
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -63,15 +59,17 @@ def write_marker(home, status="ok", ts=None):
                  % (stamp(), status, stamp(ts)))
 
 
-def run_probe(w, tmp_path, probe=None, drain_wait=40, interval=3600):
+def run_probe(w, tmp_path, probe=None, drain_wait=40, interval=3600,
+              stability_step=1, stability_wait=20, doctor_url=None):
     home = tmp_path / "acct"
     (home / ".ostler" / "secrets").mkdir(parents=True, exist_ok=True)
     (home / ".ostler" / "secrets" / "store-curl.conf").write_text('header = "Authorization: Bearer t"\n')
     env = dict(os.environ, HOME=str(home), OSTLER_BOX_HOST="",
                OSTLER_OXIGRAPH_URL=w.oxi + "/query", OSTLER_QDRANT_URL=w.qdrant,
-               OSTLER_DOCTOR_PEOPLE_URL=w.doctor + "/api/v1/hydration/status",
+               OSTLER_DOCTOR_PEOPLE_URL=(doctor_url or w.doctor) + "/api/v1/hydration/status",
                OSTLER_PEOPLE_RULES_DIR=str(API), NO_PROXY="127.0.0.1,localhost",
-               OSTLER_PEOPLE_STABILITY_STEP_S="1", OSTLER_PEOPLE_STABILITY_WAIT_S="20",
+               OSTLER_PEOPLE_STABILITY_STEP_S=str(stability_step),
+               OSTLER_PEOPLE_STABILITY_WAIT_S=str(stability_wait),
                OSTLER_PEOPLE_CONVERGE_WAIT_S="0", OSTLER_PROBE_STATE_DIR=str(tmp_path / "pstate"),
                OSTLER_PEOPLE_EMBED_DRAIN_STEP_S="1", OSTLER_PEOPLE_EMBED_DRAIN_WAIT_S=str(drain_wait),
                OSTLER_PEOPLE_FDA_INTERVAL_S=str(interval),
@@ -99,6 +97,66 @@ def after(delay, fn):
     t.daemon = True
     t.start()
     return t
+
+
+def test_stable_agreement_with_a_pending_vector_returns_without_drain(world, tmp_path):
+    """Graph c is awaiting a vector, while orphan x keeps both visible counts at 3.
+    The old unconditional drain expires with no marker; the paired census answers now."""
+    seed_graph(world)
+    world.point("a", "Jane Doe")
+    world.point("b", "John Smith")
+    world.point("x1", "Sam Patel")
+    v, text, took = run_probe(world, tmp_path, drain_wait=6, stability_step=0)
+    assert v.startswith("PASS"), text
+    assert "oxigraph=3 doctor=3" in text, text
+    assert "awaiting-vector count 1 is not a prerequisite" in text, text
+    assert "without an embed-drain wait" in text, text
+    assert "NO DRAIN SIGNAL" not in text, text
+    assert took < 5, "the zero-sleep stable census did not complete promptly (%.1fs)" % took
+
+
+def test_real_mismatch_with_no_pending_vector_fails_without_drain(world, tmp_path):
+    seed_graph(world)
+    base.seed_qdrant_named(world)
+    world.point("x1", "Sam Patel")
+    v, text, took = run_probe(world, tmp_path, drain_wait=6, stability_step=0)
+    assert v.startswith("FAIL"), text
+    assert "oxigraph=3 doctor=4 differ by 1" in text, text
+    assert "awaiting-vector set is empty" in text, text
+    assert took < 5, "an empty-queue mismatch waited for drain (%.1fs)" % took
+
+
+def test_unstable_paired_census_remains_cannot_run(world, tmp_path):
+    """Alternating 10/10 and 10/11 pairs never earn a verdict from an instant."""
+    counter = tmp_path / "doctor-reads"
+    controls = f"""
+count_oxigraph() {{ printf '200\\n' > "$_OX_CODE_FILE"; printf '10'; }}
+count_doctor() {{
+    local n=0
+    [ ! -f {shlex.quote(str(counter))} ] || n="$(wc -l < {shlex.quote(str(counter))} | tr -d ' ')"
+    printf 'read\\n' >> {shlex.quote(str(counter))}
+    if [ $((n % 2)) -eq 0 ]; then printf '10'; else printf '11'; fi
+}}
+"""
+    src = PROBE.read_text()
+    marker = '\nprobe_main "$@"\n'
+    assert marker in src
+    mutant = PROBE.parent / (".mutant_unstable_census_%d.sh" % os.getpid())
+    mutant.write_text(src.replace(marker, "\n" + controls + marker))
+    try:
+        v, text, _ = run_probe(world, tmp_path, probe=mutant, stability_step=1, stability_wait=3)
+    finally:
+        mutant.unlink()
+    assert v.startswith("CANNOT-RUN"), text
+    assert "never stopped moving" in text, text
+
+
+def test_unreadable_doctor_remains_cannot_run(world, tmp_path):
+    seed_graph(world)
+    base.seed_qdrant_named(world)
+    v, text, _ = run_probe(world, tmp_path, doctor_url="http://127.0.0.1:9", stability_step=0)
+    assert v.startswith("CANNOT-RUN"), text
+    assert "1 of 2 count surfaces readable" in text, text
 
 
 def test_green_mid_lag_waits_for_the_vector_then_agrees(world, tmp_path):
@@ -170,7 +228,7 @@ def test_control_nothing_waiting_does_not_wait(world, tmp_path):
     base.seed_qdrant_named(world)
     v, text, took = run_probe(world, tmp_path)
     assert v.startswith("PASS"), text
-    assert "embed queue: EMPTY" in text and "after 0s" in text, text
+    assert "without an embed-drain wait" in text, text
     assert "holding the reads" not in text, text
 
 
@@ -186,7 +244,7 @@ def test_nameless_people_never_hold_the_probe_and_both_sides_exclude_them(world,
     assert v.startswith("PASS"), text
     assert "oxigraph=3 doctor=3" in text, text
     assert "stubs=2" in text, text
-    assert "embed queue: EMPTY" in text and "after 0s" in text, text
+    assert "without an embed-drain wait" in text, text
 
 
 def test_mutant_counting_nameless_in_the_queue_is_caught(world, tmp_path):
@@ -194,6 +252,9 @@ def test_mutant_counting_nameless_in_the_queue_is_caught(world, tmp_path):
     for vectors that never come (CANNOT-RUN). The control above passes only because it does not."""
     seed_graph(world)
     base.seed_qdrant_named(world)
+    # Keep the visible census in DISAGREE so this sensitivity arm reaches the
+    # drain path instead of being bypassed by the new agreeing fast path.
+    world.point("x1", "Sam Patel")
     src = PROBE.read_text()
     needle = "        if not hidden:\n            vo += 1; countable_uris.add(u)\n"
     assert needle in src

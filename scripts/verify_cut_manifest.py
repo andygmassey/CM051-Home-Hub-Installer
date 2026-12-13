@@ -1119,8 +1119,14 @@ BOX_WALK_PROBE_TIMEOUT_SECONDS = int(os.environ.get("OSTLER_BOX_WALK_PROBE_TIMEO
 # 2100s; derived_preferences_reach_digest_and_tool 2104s against 600s;
 # settling_json_refreshes 1001s against 1120s; chat_latency_baseline 425s and
 # hub_screens_customer_read 336s against 600s. None supports a cut: the people
-# proof is already expiring, the derived-proof first-pass wait alone is 2100s,
-# data and settling must outlive their own 1800s and 1000s waits, chat has five
+# proof is already expiring, the derived-proof first-pass wait alone is 2100s.
+# The 2200/4500/4841/8875 people durations are wait-dominated, not O(n) count
+# slowdown: drain used a 4200s per-sighting window, reset when the awaiting set
+# grew (356 to 494; again at elapsed 6930/6960s), polled 30s, and had an 8400s
+# total cap. The stable pre-drain pair was discarded and re-read afterwards.
+# The probe now answers a stable agreeing pair before drain, while mismatch
+# disambiguation keeps the old drain path. The 9000s ceiling is unchanged.
+# Data and settling must outlive their own 1800s and 1000s waits, chat has five
 # 420s turn budgets, and customer read has 1800s crawl plus 720s diff budgets.
 # assistant_answers_grounded likewise stays at its declaration-derived 1800s,
 # not the smaller observed duration: four 420s turns plus 120s overhead fill it.
