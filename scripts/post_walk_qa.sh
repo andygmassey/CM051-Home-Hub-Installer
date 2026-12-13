@@ -55,6 +55,14 @@
 # ⚠️ THE PROBE SUITE WRITES. people_seed_and_retrieval seeds a synthetic person
 # into the LIVE store and removes it on the happy path only (#829). Do not run
 # this against a box you are mid-demo on.
+#
+# TERMINATION CONTRACT. A versioned run saves its run ID, expected probes and
+# per-probe verdict path before starting work, and atomically writes PARTIAL with
+# record_state=IN_PROGRESS. EXIT, HUP, INT and TERM re-enter THIS writer against that
+# saved state, never the probe suite. The abnormal record keeps completed FAILs,
+# names every probe without a verdict as not measured, and cannot become CLEAN.
+# Normal completion replaces the same canonical path after the same privacy
+# scans. A kill that cannot run a trap still leaves the in-progress record.
 
 set -uo pipefail
 
@@ -94,6 +102,29 @@ _resolve_instrument_rev() {
 _resolve_instrument_rev
 BOX="${1:-}"
 CUT_VERSION="${2:-}"
+WALK_RECOVER=0
+WALK_ABNORMAL=0
+WALK_WRITE_COMPLETE=0
+WALK_FALLBACK_LOG=0
+WALK_STATE="${OSTLER_WALK_RECOVER_STATE:-}"
+WALK_RUN_ID="${OSTLER_WALK_RUN_ID:-}"
+WALK_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+WALK_TERMINATION=COMPLETED
+WALK_TERMINATION_REASON="normal adjudication completed"
+MANIFEST_LOG=""
+PHASE2_FAILED_NAMES=""
+PHASE2_CANNOTRUN_NAMES=""
+PHASE2_FAIL_TOTAL=0
+PHASE2_CANNOT_TOTAL=0
+if [[ -n "$WALK_STATE" ]]; then
+    WALK_RECOVER=1
+    WALK_TERMINATION="${OSTLER_WALK_TERMINATION:-ABNORMAL}"
+    WALK_TERMINATION_REASON="${OSTLER_WALK_TERMINATION_REASON:-walk terminated before normal adjudication completed}"
+elif [[ "${OSTLER_WALK_ABNORMAL:-0}" == "1" ]]; then
+    WALK_ABNORMAL=1
+    WALK_TERMINATION=ABNORMAL
+    WALK_TERMINATION_REASON="ttywalk ended abnormally before normal adjudication completed"
+fi
 
 # TIER (OSTLER_WALK_TIER, set by ttywalk.sh --tier): full | smoke.
 #   full  everything. REQUIRED before any console walk and any public tag. Writes walks/<v>.tsv.
@@ -213,6 +244,31 @@ if [[ -n "$CUT_VERSION" && ! "$CUT_VERSION" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
     exit 3
 fi
 
+walk_state_value() {
+    awk -F'\t' -v k="$2" '$1 == k {print substr($0, length(k) + 2); exit}' "$1" 2>/dev/null
+}
+
+# An abnormal hand-off from ttywalk reuses this run's saved QA state. The run ID
+# prevents a previous walk of the same version on the same box being mistaken
+# for the walk that just terminated.
+if [[ "$WALK_ABNORMAL" -eq 1 && -n "$WALK_RUN_ID" && -n "$CUT_VERSION" ]]; then
+    _state_dir="${OSTLER_WALK_STORE:-${HOME}/.ostler/walks}"
+    _box_fp="$(printf '%s' "$BOX" | shasum -a 256 | cut -c1-16)"
+    while IFS= read -r _candidate; do
+        [[ -n "$_candidate" && -r "$_candidate" ]] || continue
+        [[ "$(walk_state_value "$_candidate" run_id)" == "$WALK_RUN_ID" ]] || continue
+        [[ "$(walk_state_value "$_candidate" version)" == "$CUT_VERSION" ]] || continue
+        [[ "$(walk_state_value "$_candidate" box_fp)" == "$_box_fp" ]] || continue
+        WALK_STATE="$_candidate"
+        WALK_RECOVER=1
+        break
+    done < <(ls -t "${_state_dir}/${CUT_VERSION}-"*.log.state 2>/dev/null)
+fi
+if [[ "$WALK_ABNORMAL" -eq 1 && "$WALK_RECOVER" -eq 0 ]]; then
+    echo "CANNOT-RUN: abnormal recording requires saved state matching this run ID, version and box fingerprint; no run is invented" >&2
+    exit 2
+fi
+
 echo "════════════════════════════════════════════════════════════"
 echo " POST-WALK QA"
 echo "   box     : ${BOX}"
@@ -228,16 +284,19 @@ echo "════════════════════════�
 # Reachability first, and as its own outcome. Without this, every probe
 # independently reports CANNOT-RUN and the summary reads like 13 separate
 # defects instead of one unplugged cable.
-if ! ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$BOX" 'true' 2>/dev/null; then
-    echo
-    echo "CANNOT REACH ${BOX} over ssh."
-    echo "Nothing was measured. This is not a pass and not a failure -- it is"
-    echo "no data. Check the host, then re-run."
-    exit 3
+if [[ "$WALK_RECOVER" -eq 0 && "$WALK_ABNORMAL" -eq 0 ]]; then
+    if ! ssh -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$BOX" 'true' 2>/dev/null; then
+        echo
+        echo "CANNOT REACH ${BOX} over ssh."
+        echo "Nothing was measured. This is not a pass and not a failure -- it is"
+        echo "no data. Check the host, then re-run."
+        exit 3
+    fi
+    echo "  ssh to ${BOX}: OK"
 fi
-echo "  ssh to ${BOX}: OK"
 
 overall=0
+[[ "$WALK_TERMINATION" == "COMPLETED" ]] || overall=2
 
 echo
 echo "──── 1. BOX-WALK PROBES ────────────────────────────────────"
@@ -268,43 +327,67 @@ echo
 # If the durable path cannot be created we fall back to mktemp and SAY SO,
 # rather than silently returning to the old behaviour.
 PROBE_LOG=""
-_walk_logdir="${OSTLER_WALK_STORE:-${HOME}/.ostler/walks}"
-if mkdir -p "$_walk_logdir" 2>/dev/null; then
-    PROBE_LOG="${_walk_logdir}/${CUT_VERSION:-unversioned}-$(date -u +%Y%m%dT%H%M%SZ).log"
-    : > "$PROBE_LOG" 2>/dev/null || PROBE_LOG=""
-fi
-if [[ -z "$PROBE_LOG" ]]; then
-    PROBE_LOG="$(mktemp)"
-    trap 'rm -f "$PROBE_LOG"' EXIT
-    echo "  ⚠️ could not write ${_walk_logdir}; probe detail is TEMPORARY and dies with this run"
+EXPECTED_FILE=""
+OSTLER_PHASE1_VERDICTS=""
+if [[ "$WALK_RECOVER" -eq 1 ]]; then
+    [[ -r "$WALK_STATE" ]] || { echo "CANNOT-RUN: saved walk state is unreadable: ${WALK_STATE}" >&2; exit 2; }
+    _state_version="$(walk_state_value "$WALK_STATE" version)"
+    _state_box_fp="$(walk_state_value "$WALK_STATE" box_fp)"
+    _state_run_id="$(walk_state_value "$WALK_STATE" run_id)"
+    [[ "$_state_version" == "$CUT_VERSION" ]] || { echo "CANNOT-RUN: saved walk state is for ${_state_version:-unknown}, not ${CUT_VERSION}" >&2; exit 2; }
+    [[ "$_state_box_fp" == "$(printf '%s' "$BOX" | shasum -a 256 | cut -c1-16)" ]] || { echo "CANNOT-RUN: saved walk state names a different box fingerprint" >&2; exit 2; }
+    if [[ -n "$WALK_RUN_ID" ]]; then
+        [[ "$_state_run_id" == "$WALK_RUN_ID" ]] || { echo "CANNOT-RUN: saved walk state names a different run ID" >&2; exit 2; }
+    fi
+    WALK_RUN_ID="$_state_run_id"
+    PROBE_LOG="$(walk_state_value "$WALK_STATE" probe_log)"
+    EXPECTED_FILE="$(walk_state_value "$WALK_STATE" expected_probes)"
+    OSTLER_PHASE1_VERDICTS="$(walk_state_value "$WALK_STATE" phase1_verdicts)"
+    WALK_STARTED_AT="$(walk_state_value "$WALK_STATE" started_at)"
+    MANIFEST_LOG="${PROBE_LOG}.manifest"
+    [[ -n "$PROBE_LOG" && -n "$EXPECTED_FILE" && -n "$OSTLER_PHASE1_VERDICTS" && -n "$WALK_RUN_ID" && -n "$WALK_STARTED_AT" ]] || {
+        echo "CANNOT-RUN: saved walk state is incomplete; no evidence will be invented" >&2; exit 2;
+    }
+    [[ -r "$PROBE_LOG" ]] || printf '# recovered with the original probe log unavailable\n' > "$PROBE_LOG"
+    [[ -r "$OSTLER_PHASE1_VERDICTS" ]] || : > "$OSTLER_PHASE1_VERDICTS"
+    echo "  recovering adjudication from saved run ${WALK_RUN_ID}; no probe is re-run"
 else
-    # THE LOG NAMES THE BOX IN PLAINTEXT. The walk record cannot: it stores
-    # sha256(host)[0:16], because it is committed to a PUBLIC repo.
-    #
-    # That hashing is right, and it also means NOBODY can recover which machine
-    # a walk ran against -- including the operator. Measured today: v1.0.47's
-    # record says box_fp 38abe713e160f279 and eleven candidate hosts hashed to
-    # none of them, so the box behind a FAILED verdict is simply unknown.
-    #
-    # This file is operator-local and never tracked, so it is the correct place
-    # for the plaintext. Public record: hash. Local log: host. Both true, and
-    # only one of them leaves the machine.
-    {
-        printf '# ostler box walk\n'
-        printf '# host      %s\n' "$BOX"
-        printf '# box_fp    %s\n' "$(printf '%s' "$BOX" | shasum -a 256 | cut -c1-16)"
-        printf '# version   %s\n' "${CUT_VERSION:-(none given)}"
-        printf '# started   %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        printf '# tier      %s\n' "${TIER:-full}"
-        printf '#\n'
-    } > "$PROBE_LOG"
-    echo "  probe detail will be kept at: ${PROBE_LOG}"
+    _walk_logdir="${OSTLER_WALK_STORE:-${HOME}/.ostler/walks}"
+    if mkdir -p "$_walk_logdir" 2>/dev/null; then
+        PROBE_LOG="${_walk_logdir}/${CUT_VERSION:-unversioned}-$(date -u +%Y%m%dT%H%M%SZ).log"
+        : > "$PROBE_LOG" 2>/dev/null || PROBE_LOG=""
+    fi
+    if [[ -z "$PROBE_LOG" ]]; then
+        PROBE_LOG="$(mktemp)"
+        WALK_FALLBACK_LOG=1
+        echo "  ⚠️ could not write ${_walk_logdir}; probe detail is TEMPORARY and dies with this run"
+    else
+        # THE LOG NAMES THE BOX IN PLAINTEXT. The walk record cannot: it stores
+        # sha256(host)[0:16], because it is committed to a PUBLIC repo.
+        # This file is operator-local and never tracked, so it is the correct
+        # place for the plaintext. Public record: hash. Local log: host.
+        {
+            printf '# ostler box walk\n'
+            printf '# host      %s\n' "$BOX"
+            printf '# box_fp    %s\n' "$(printf '%s' "$BOX" | shasum -a 256 | cut -c1-16)"
+            printf '# version   %s\n' "${CUT_VERSION:-(none given)}"
+            printf '# started   %s\n' "$WALK_STARTED_AT"
+            printf '# tier      %s\n' "${TIER:-full}"
+            printf '# run_id    %s\n' "${WALK_RUN_ID:-pending}"
+            printf '#\n'
+        } > "$PROBE_LOG"
+        echo "  probe detail will be kept at: ${PROBE_LOG}"
+    fi
 fi
+WALK_STATE="${WALK_STATE:-${PROBE_LOG}.state}"
+EXPECTED_FILE="${EXPECTED_FILE:-${PROBE_LOG}.expected}"
 # Phase 2's box_walk_probe rows take the verdict phase 1 reaches for the same
 # probe (verify_cut_manifest.py, _phase1_verdict): run_box_walk.sh appends each
 # verdict to this file as it goes, with the seed fixture present, and the replay
 # below reads it instead of running the script again after the forgets.
-OSTLER_PHASE1_VERDICTS="$(mktemp -t ostler-phase1-verdicts)"
+if [[ "$WALK_RECOVER" -eq 0 ]]; then
+    OSTLER_PHASE1_VERDICTS="$(mktemp "${TMPDIR:-/tmp}/ostler-phase1-verdicts.XXXXXX")"
+fi
 export OSTLER_PHASE1_VERDICTS
 # THIS WALK'S IDENTITY, written at the top of the verdicts file and re-measured
 # independently before the manifest replay (verify_cut_manifest.py, _live_reuse).
@@ -324,15 +407,19 @@ _read_installed_version_for_reuse() {
     [[ "$v" =~ ^v?[0-9]+(\.[0-9]+)*$ ]] && printf '%s' "$v"
     return 0
 }
-OSTLER_WALK_ID="$(basename "$PROBE_LOG")"
+[[ -n "$WALK_RUN_ID" ]] || WALK_RUN_ID="$(basename "$PROBE_LOG")"
+OSTLER_WALK_ID="$WALK_RUN_ID"
 OSTLER_WALK_BOX_FP="$(printf '%s' "$BOX" | shasum -a 256 | cut -c1-16)"
-_walk_ver_p1="$(_read_installed_version_for_reuse)"
+_walk_ver_p1=""
+[[ "$WALK_RECOVER" -eq 1 ]] || _walk_ver_p1="$(_read_installed_version_for_reuse)"
 export OSTLER_WALK_ID OSTLER_WALK_BOX_FP
-{
-    printf '# walk_id %s\n' "$OSTLER_WALK_ID"
-    printf '# box_fp %s\n' "$OSTLER_WALK_BOX_FP"
-    [[ -n "$_walk_ver_p1" ]] && printf '# installed_version %s\n' "$_walk_ver_p1"
-} >> "$OSTLER_PHASE1_VERDICTS"
+if [[ "$WALK_RECOVER" -eq 0 ]]; then
+    {
+        printf '# walk_id %s\n' "$OSTLER_WALK_ID"
+        printf '# box_fp %s\n' "$OSTLER_WALK_BOX_FP"
+        [[ -n "$_walk_ver_p1" ]] && printf '# installed_version %s\n' "$_walk_ver_p1"
+    } >> "$OSTLER_PHASE1_VERDICTS"
+fi
 echo "  walk identity for verdict reuse: id=${OSTLER_WALK_ID} box_fp=${OSTLER_WALK_BOX_FP} installed_version=${_walk_ver_p1:-UNREADABLE (manifest rows will re-run)}"
 # This walk's own log exists by now; the runner's previous-FAIL promotion must not
 # mistake it for an unrecorded earlier walk. (Separate line: tests anchor on the
@@ -356,18 +443,83 @@ if [[ "${TIER:-full}" == "smoke" ]]; then
     # --allow-writes: the blocking probes need their seeds, and --only alone implies read-only (no seeds).
     RUN_ARGS=(--allow-writes --only "$(printf '%s\n' "$SMOKE_SELECTED" | cut -f1 | paste -sd, -)")
 fi
-# SWAP AND PAGEOUT CURVE, FOR THE WHOLE WALK (walk 131: swap 11.6 of 13.3 GB at the
-# end, and nothing recorded how it got there). Sampled from before phase 1 until the
-# walk's own shell exits. Written to <evidence>/swap_curve.tsv. The sampler also stops
-# itself if this shell dies, so no exit path can leave it running.
-. "${REPO_ROOT}/scripts/box_walk_probes/lib/swap_curve.sh"
-_swap_saved_host="${OSTLER_BOX_HOST-}"
-OSTLER_BOX_HOST="$BOX" swap_curve_start "${PROBE_LOG%.log}.evidence"
-OSTLER_BOX_HOST="$_swap_saved_host"
-# The cut version names the ical-server pin (lib/ical_pin.sh reads cut/<version>).
-export OSTLER_CUT_VERSION="${CUT_VERSION}"
-OSTLER_BOX_HOST="$BOX" OSTLER_WALK_REMOTE_HOST="$BOX" "${REPO_ROOT}/scripts/box_walk_probes/run_box_walk.sh" ${RUN_ARGS[@]+"${RUN_ARGS[@]}"} 2>&1 | tee -a "$PROBE_LOG"
-probe_rc="${PIPESTATUS[0]}"
+if [[ "$WALK_RECOVER" -eq 0 ]]; then
+    if [[ "$TIER" == "smoke" ]]; then
+        printf '%s\n' "$SMOKE_SELECTED" | cut -f1 > "$EXPECTED_FILE"
+    else
+        for _expected in "${REPO_ROOT}/scripts/box_walk_probes/probes/"*.sh; do
+            basename "$_expected" .sh
+        done | LC_ALL=C sort > "$EXPECTED_FILE"
+    fi
+fi
+
+_post_walk_qa_on_exit() {
+    local _rc=$?
+    if [[ "$WALK_WRITE_COMPLETE" -eq 0 && "$WALK_RECOVER" -eq 0 && -n "$CUT_VERSION" && -r "$WALK_STATE" ]]; then
+        OSTLER_WALK_RECOVER_STATE="$WALK_STATE" \
+        OSTLER_WALK_RUN_ID="$WALK_RUN_ID" \
+        OSTLER_WALK_TERMINATION=ABNORMAL \
+        OSTLER_WALK_TERMINATION_REASON="post-walk QA exited ${_rc} before normal adjudication completed" \
+            bash "$0" "$BOX" "$CUT_VERSION" >> "${PROBE_LOG}.adjudication" 2>&1 || true
+        _recovered_record="${OSTLER_WALK_RECORD_DIR:-${REPO_ROOT}/walks}/${CUT_VERSION}.tsv"
+        [[ "$TIER" == "smoke" ]] && _recovered_record="${OSTLER_WALK_RECORD_DIR:-${REPO_ROOT}/walks}/${CUT_VERSION}.smoke.tsv"
+        if [[ ! -r "$_recovered_record" ]] || ! awk -F'\t' '$1=="record_state" && $2=="ABNORMAL" {ok=1} END {exit !ok}' "$_recovered_record"; then
+            printf 'walk-record: CANNOT-RUN -- abnormal adjudication could not be persisted\n' >&2
+        fi
+    fi
+    [[ "$WALK_FALLBACK_LOG" -eq 0 ]] || rm -f "$PROBE_LOG"
+    return "$_rc"
+}
+
+if [[ -n "$CUT_VERSION" && "$WALK_RECOVER" -eq 0 ]]; then
+    _state_tmp="${WALK_STATE}.tmp.$$"
+    {
+        printf 'version\t%s\n' "$CUT_VERSION"
+        printf 'box_fp\t%s\n' "$OSTLER_WALK_BOX_FP"
+        printf 'run_id\t%s\n' "$WALK_RUN_ID"
+        printf 'started_at\t%s\n' "$WALK_STARTED_AT"
+        printf 'probe_log\t%s\n' "$PROBE_LOG"
+        printf 'phase1_verdicts\t%s\n' "$OSTLER_PHASE1_VERDICTS"
+        printf 'expected_probes\t%s\n' "$EXPECTED_FILE"
+    } > "$_state_tmp"
+    if ! mv -f "$_state_tmp" "$WALK_STATE"; then
+        rm -f "$_state_tmp"
+        echo "CANNOT-RUN: could not persist walk state before the probes; refusing to run without a recovery anchor" >&2
+        exit 2
+    fi
+    trap _post_walk_qa_on_exit EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ "$WALK_ABNORMAL" -eq 0 ]]; then
+        OSTLER_WALK_RECOVER_STATE="$WALK_STATE" \
+        OSTLER_WALK_RUN_ID="$WALK_RUN_ID" \
+        OSTLER_WALK_TERMINATION=IN_PROGRESS \
+        OSTLER_WALK_TERMINATION_REASON="walk is running; adjudication has not completed" \
+            bash "$0" "$BOX" "$CUT_VERSION" > "${PROBE_LOG}.adjudication" 2>&1 || true
+        _initial_record="${OSTLER_WALK_RECORD_DIR:-${REPO_ROOT}/walks}/${CUT_VERSION}.tsv"
+        [[ "$TIER" == "smoke" ]] && _initial_record="${OSTLER_WALK_RECORD_DIR:-${REPO_ROOT}/walks}/${CUT_VERSION}.smoke.tsv"
+        if [[ ! -r "$_initial_record" ]] || ! awk -F'\t' '$1=="record_state" && $2=="IN_PROGRESS" {ok=1} END {exit !ok}' "$_initial_record"; then
+            echo "CANNOT-RUN: no fresh in-progress canonical record; no probe was run" >&2
+            exit 2
+        fi
+    fi
+fi
+
+if [[ "$WALK_RECOVER" -eq 0 && "$WALK_ABNORMAL" -eq 0 ]]; then
+    # SWAP AND PAGEOUT CURVE, FOR THE WHOLE WALK. The sampler stops itself if
+    # this shell dies, so no exit path can leave it running.
+    . "${REPO_ROOT}/scripts/box_walk_probes/lib/swap_curve.sh"
+    _swap_saved_host="${OSTLER_BOX_HOST-}"
+    OSTLER_BOX_HOST="$BOX" swap_curve_start "${PROBE_LOG%.log}.evidence"
+    OSTLER_BOX_HOST="$_swap_saved_host"
+    # The cut version names the ical-server pin (lib/ical_pin.sh reads cut/<version>).
+    export OSTLER_CUT_VERSION="${CUT_VERSION}"
+    OSTLER_BOX_HOST="$BOX" OSTLER_WALK_REMOTE_HOST="$BOX" "${REPO_ROOT}/scripts/box_walk_probes/run_box_walk.sh" ${RUN_ARGS[@]+"${RUN_ARGS[@]}"} 2>&1 | tee -a "$PROBE_LOG"
+    probe_rc="${PIPESTATUS[0]}"
+else
+    probe_rc=2
+fi
 
 # THE COUNTS, NOT THE RETURN CODE. run_box_walk.sh exits 0 whenever
 # FAIL == 0 && BROKEN == 0 -- so a walk where five probes never ran returns
@@ -412,6 +564,16 @@ for v in n_pass n_fail n_cannot n_broken n_advisory; do
     [[ "${!v}" =~ ^[0-9]+$ ]] || printf -v "$v" '%s' ""
 done
 
+if [[ "$WALK_TERMINATION" != "COMPLETED" ]]; then
+    # The closing summary does not exist on an interrupted run. The runner's
+    # durable per-probe verdicts are the primary evidence instead.
+    n_pass="$(awk -F'\t' '$2=="PASS" {n++} END {print n+0}' "$OSTLER_PHASE1_VERDICTS")"
+    n_fail="$(awk -F'\t' '$2=="FAIL" {n++} END {print n+0}' "$OSTLER_PHASE1_VERDICTS")"
+    n_cannot="$(awk -F'\t' '$2=="CANNOT-RUN" {n++} END {print n+0}' "$OSTLER_PHASE1_VERDICTS")"
+    n_broken="$(awk -F'\t' '$2=="BROKEN" {n++} END {print n+0}' "$OSTLER_PHASE1_VERDICTS")"
+    n_advisory="$(awk -F'\t' '$2=="ADVISORY" {n++} END {print n+0}' "$OSTLER_PHASE1_VERDICTS")"
+fi
+
 # THE DENOMINATOR, WHICH count_of CANNOT REACH.
 #
 # The runner closes with
@@ -425,6 +587,14 @@ done
 # it would let the coverage line below state a ratio nobody measured.
 n_probes="$(awk '$1 == "of" && NF == 3 && $2 ~ /^[0-9]+$/ && $3 == "probes" { print $2; exit }' "$PROBE_LOG")"
 [[ "$n_probes" =~ ^[0-9]+$ ]] || n_probes=""
+UNRUN_NAMES=""
+if [[ "$WALK_TERMINATION" != "COMPLETED" ]]; then
+    UNRUN_NAMES="$(awk -F'\t' 'NR==FNR {if ($1 !~ /^#/ && NF >= 2) seen[$1]=1; next} $1 ~ /^[A-Za-z0-9._-]+$/ && !seen[$1] {print $1}' \
+        "$OSTLER_PHASE1_VERDICTS" "$EXPECTED_FILE")"
+    _unrun_count="$(printf '%s\n' "$UNRUN_NAMES" | sed '/^$/d' | grep -c . || true)"
+    n_cannot=$(( ${n_cannot:-0} + _unrun_count ))
+    n_probes="$(sed '/^$/d' "$EXPECTED_FILE" | grep -c . || true)"
+fi
 
 if [[ -z "$n_pass$n_fail$n_cannot$n_broken" ]]; then
     # The summary block could not be parsed at all. That is CANNOT-RUN for
@@ -454,7 +624,7 @@ elif [[ -n "$CUT_VERSION" ]]; then
     echo "     (these rows returned SKIP on every cut before #713 -- SKIP is"
     echo "      not a pass, so they are driven against the real box here)"
     echo
-    if [[ -f "${REPO_ROOT}/cut-manifests/${CUT_VERSION}.yaml" ]]; then
+    if [[ -f "${REPO_ROOT}/cut-manifests/${CUT_VERSION}.yaml" || ( "$WALK_RECOVER" -eq 1 && -r "$MANIFEST_LOG" ) ]]; then
         # THIS RUN'S OUTPUT SURVIVES THE RUN, THE SAME WAY PROBE_LOG DOES.
         #
         # Until now this command's stdout went straight to whatever terminal
@@ -467,7 +637,9 @@ elif [[ -n "$CUT_VERSION" ]]; then
         # PROBE_LOG for the same reason PROBE_LOG itself is kept: this repo is
         # public and the record can only carry NAMES, never a probe's output.
         MANIFEST_LOG="${PROBE_LOG}.manifest"
-        : > "$MANIFEST_LOG" 2>/dev/null || MANIFEST_LOG="$(mktemp)"
+        if [[ "$WALK_RECOVER" -eq 0 ]]; then
+            : > "$MANIFEST_LOG" 2>/dev/null || MANIFEST_LOG="$(mktemp)"
+        fi
         # Colocates a failing probe's full stdout+stderr with this run's own
         # logs -- see scripts/verify_cut_manifest.py's _box_walk_evidence_dir.
         # Unset falls back to ~/.ostler/walks/evidence, which is correct but
@@ -484,11 +656,16 @@ elif [[ -n "$CUT_VERSION" ]]; then
         # colour codes into MANIFEST_LOG -- the same reason run_box_walk.sh's
         # own PROBE_LOG capture above is plain text. PIPESTATUS[0] is the
         # gate's own exit code, not tee's.
-        OSTLER_WALK_INSTALLED_VERSION="$(_read_installed_version_for_reuse)"
-        export OSTLER_WALK_INSTALLED_VERSION
-        OSTLER_BOX_HOST="$BOX" python3 "${REPO_ROOT}/scripts/verify_cut_manifest.py" \
-            --version "$CUT_VERSION" --require-runtime-proofs 2>&1 | tee -a "$MANIFEST_LOG"
-        manifest_rc="${PIPESTATUS[0]}"
+        if [[ "$WALK_RECOVER" -eq 0 && "$WALK_ABNORMAL" -eq 0 ]]; then
+            OSTLER_WALK_INSTALLED_VERSION="$(_read_installed_version_for_reuse)"
+            export OSTLER_WALK_INSTALLED_VERSION
+            OSTLER_BOX_HOST="$BOX" python3 "${REPO_ROOT}/scripts/verify_cut_manifest.py" \
+                --version "$CUT_VERSION" --require-runtime-proofs 2>&1 | tee -a "$MANIFEST_LOG"
+            manifest_rc="${PIPESTATUS[0]}"
+        else
+            manifest_rc=2
+            echo "  manifest: recovering only the rows already present; no row is re-run"
+        fi
 
         # NAME WHICH ROWS FAILED, THE SAME WAY THE PROBE_LOG PARSE ABOVE DOES.
         #
@@ -542,7 +719,9 @@ elif [[ -n "$CUT_VERSION" ]]; then
         [[ "$PHASE2_FAIL_TOTAL" =~ ^[0-9]+$ ]] || PHASE2_FAIL_TOTAL=0
         [[ "$PHASE2_CANNOT_TOTAL" =~ ^[0-9]+$ ]] || PHASE2_CANNOT_TOTAL=0
 
-        if [[ "$manifest_rc" -ne 0 ]]; then
+        if [[ "$WALK_TERMINATION" != "COMPLETED" ]]; then
+            if [[ -n "$PHASE2_FAILED_NAMES" ]]; then overall=1; else overall=2; fi
+        elif [[ "$manifest_rc" -ne 0 ]]; then
             echo "  manifest: rows FAILED"
             overall=1
         else
@@ -553,6 +732,10 @@ elif [[ -n "$CUT_VERSION" ]]; then
         echo "  ⚠️ COUNTED AS COVERAGE LOST, not as a pass."
         [[ "$overall" -eq 0 ]] && overall=2
     fi
+fi
+
+if [[ "$WALK_TERMINATION" != "COMPLETED" && "$overall" -eq 0 ]]; then
+    overall=2
 fi
 
 echo
@@ -590,9 +773,11 @@ echo "════════════════════════�
 if [[ -n "$CUT_VERSION" ]]; then
     WALK_DIR="${OSTLER_WALK_RECORD_DIR:-${REPO_ROOT}/walks}"
     mkdir -p "$WALK_DIR"
-    RECORD="${WALK_DIR}/${CUT_VERSION}.tsv"
+    RECORD_FINAL="${WALK_DIR}/${CUT_VERSION}.tsv"
     # A smoke record can never overwrite, or stand in for, the full record.
-    [[ "$TIER" == "smoke" ]] && RECORD="${WALK_DIR}/${CUT_VERSION}.smoke.tsv"
+    [[ "$TIER" == "smoke" ]] && RECORD_FINAL="${WALK_DIR}/${CUT_VERSION}.smoke.tsv"
+    RECORD="${RECORD_FINAL}.tmp.$$"
+    rm -f "$RECORD"
 
     # THE HOST IS HASHED, NEVER RECORDED. This repo is PUBLIC and $BOX is an
     # ssh target -- routinely user@address. Writing it raw would commit an
@@ -738,6 +923,9 @@ if [[ -n "$CUT_VERSION" ]]; then
 
     if [[ -z "$INSTALLED_VERSION" ]]; then
         VERSION_SOURCE="asserted-unverifiable(no Ostler.app on box)"
+        if [[ "$WALK_TERMINATION" != "COMPLETED" ]]; then
+            VERSION_SOURCE="asserted-unverifiable(version saved by ttywalk from the mounted bundle; box could not remeasure during abnormal recovery)"
+        fi
         RECORDED_VERSION="$CUT_VERSION"
         echo "  ⚠️  could not read an installed version off ${BOX}."
         echo "      Recording version_source=${VERSION_SOURCE} -- a reader must NOT"
@@ -917,6 +1105,12 @@ if [[ -n "$CUT_VERSION" ]]; then
     fi
     fi
 
+    if [[ "${WALK_TERMINATION:-COMPLETED}" != "COMPLETED" && "$ARTEFACT_SHA" == "unavailable" \
+          && "${OSTLER_WALK_STAGED_ARTEFACT_SHA256:-}" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        ARTEFACT_SHA="$OSTLER_WALK_STAGED_ARTEFACT_SHA256"
+        ARTEFACT_SHA_SOURCE="measured(shasum -a 256 on the driver before staging); abnormal record: the walked-box re-hash is unavailable"
+    fi
+
     # Counts are the ones already parsed from the single probe run above --
     # the suite is deliberately not re-invoked. See the note at that call.
     # WHICH PROBES FAILED, NOT JUST HOW MANY.
@@ -944,6 +1138,12 @@ if [[ -n "$CUT_VERSION" ]]; then
     FAILED_NAMES_P1="$(section_names 'FAILED:')"
     NOTMEAS_NAMES_P1="$(section_names 'NOT MEASURED')"
     BROKEN_NAMES="$(section_names 'BROKEN (')"
+    if [[ "$WALK_TERMINATION" != "COMPLETED" ]]; then
+        FAILED_NAMES_P1="$(awk -F'\t' '$2=="FAIL" && $1 ~ /^[A-Za-z0-9._-]+$/ {print $1}' "$OSTLER_PHASE1_VERDICTS")"
+        NOTMEAS_NAMES_P1="$(awk -F'\t' '$2=="CANNOT-RUN" && $1 ~ /^[A-Za-z0-9._-]+$/ {print $1}' "$OSTLER_PHASE1_VERDICTS")"
+        BROKEN_NAMES="$(awk -F'\t' '$2=="BROKEN" && $1 ~ /^[A-Za-z0-9._-]+$/ {print $1}' "$OSTLER_PHASE1_VERDICTS")"
+        NOTMEAS_NAMES_P1="$(printf '%s\n%s\n' "$NOTMEAS_NAMES_P1" "$UNRUN_NAMES" | sed '/^$/d' | sort -u)"
+    fi
 
     # PHASE 2 NAMES A FAILURE TOO, NOW.
     #
@@ -1018,6 +1218,11 @@ if [[ -n "$CUT_VERSION" ]]; then
         printf '# 2026-08-24 that mismatch (13 here vs 33 on console) was carried for hours\n'
         printf '# as an unexplained discrepancy in a v1.0.44 verdict that was correct all\n'
         printf '# along, because these keys were unqualified.\n'
+        printf 'walk_id\t%s\n' "$(printf '%s' "$WALK_RUN_ID" | tr '\t\n\r' '   ')"
+        printf 'walk_started_at\t%s\n' "$WALK_STARTED_AT"
+        printf 'record_state\t%s\n' "$WALK_TERMINATION"
+        printf 'termination_reason\t%s\n' "$(printf '%s' "$WALK_TERMINATION_REASON" | tr '\t\n\r' '   ')"
+        printf 'evidence_log\t%s\n' "$PROBE_LOG"
         printf 'version\t%s\n'        "$RECORDED_VERSION"
         printf 'version_source\t%s\n' "$VERSION_SOURCE"
         printf 'artefact_sha256\t%s\n'        "$ARTEFACT_SHA"
@@ -1107,6 +1312,18 @@ if [[ -n "$CUT_VERSION" ]]; then
         printf '# marker could not be read, which is NOT the same as unrun.\n'
         printf 'grounding_seed\t%s\n' "$GROUNDING_SEED"
         printf 'counts_scope\tbox_walk_probes_only(phase1); verdict+qa_exit+failed_probe_names_recorded+failed_probe+not_measured_probe cover all phases\n'
+        if [[ "$WALK_TERMINATION" == "COMPLETED" ]]; then
+            printf 'coverage_complete\tyes; normal adjudication reached the end of the selected phases\n'
+        elif [[ "$WALK_TERMINATION" == "IN_PROGRESS" ]]; then
+            printf 'coverage_complete\tno; walk still running, every probe without a durable verdict is named not_measured_probe\n'
+        else
+            printf 'coverage_complete\tno; abnormal termination, every probe without a durable verdict is named not_measured_probe\n'
+            if [[ -z "${MANIFEST_LOG:-}" || ! -r "${MANIFEST_LOG:-/nonexistent}" ]]; then
+                printf 'not_measured_coverage\tcut_manifest_runtime_proofs(no manifest output survived this run)\n'
+            elif ! grep -q '^=== Summary:' "$MANIFEST_LOG"; then
+                printf 'not_measured_coverage\tcut_manifest_runtime_proofs(interrupted before its closing summary; only named rows already in the log are reported)\n'
+            fi
+        fi
         printf 'pass\t%s\n'        "${n_pass:-0}"
         printf 'fail\t%s\n'        "${n_fail:-0}"
         printf 'cannot_run\t%s\n'  "${n_cannot:-0}"
@@ -1316,6 +1533,14 @@ if [[ -n "$CUT_VERSION" ]]; then
         exit 2
     fi
 
+    if ! mv -f "$RECORD" "$RECORD_FINAL"; then
+        rm -f "$RECORD"
+        echo "  walk record CANNOT-RUN: atomic rename to ${RECORD_FINAL} failed" >&2
+        exit 2
+    fi
+    RECORD="$RECORD_FINAL"
+    WALK_WRITE_COMPLETE=1
+
     echo
     echo "  walk record written: ${RECORD}"
     if [[ "$TIER" == "smoke" ]]; then
@@ -1331,6 +1556,9 @@ if [[ -n "$CUT_VERSION" ]]; then
     fi
 fi
 
-OSTLER_BOX_HOST="$BOX" swap_curve_stop
-OSTLER_BOX_HOST="$_swap_saved_host"
+if declare -F swap_curve_stop >/dev/null; then
+    OSTLER_BOX_HOST="$BOX" swap_curve_stop
+    OSTLER_BOX_HOST="$_swap_saved_host"
+fi
+WALK_WRITE_COMPLETE=1
 exit "$overall"

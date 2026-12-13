@@ -322,7 +322,7 @@ if [[ ! -r "$_pwq" ]]; then
     bad "CANNOT-RUN: no readable post_walk_qa.sh -- not a pass"
 else
     _s=$(grep -n '^PROBE_LOG=""' "$_pwq" | head -1 | cut -d: -f1)
-    _e=$(grep -n '^OSTLER_BOX_HOST="\$BOX"' "$_pwq" | head -1 | cut -d: -f1)
+    _e=$(grep -nF 'WALK_STATE="${WALK_STATE:-${PROBE_LOG}.state}"' "$_pwq" | head -1 | cut -d: -f1)
     if [[ -z "$_s" || -z "$_e" ]]; then
         bad "CANNOT-RUN: could not extract the probe-log block from post_walk_qa.sh -- anchors moved, re-point this arm rather than deleting it"
     else
@@ -333,6 +333,8 @@ else
         # under `set -u` an unset BOX aborts the eval and PROBE_LOG comes back
         # empty. Caught by this very arm when the header was added.
         _got="$( export HOME="$_h"; BOX="synthetic.invalid"; CUT_VERSION=v0.0.0-test
+                 WALK_RECOVER=0; WALK_ABNORMAL=0; TIER=full
+                 WALK_STARTED_AT=2026-01-01T00:00:00Z; WALK_RUN_ID=synthetic-log-test
                  eval "$_blk" >/dev/null 2>&1; printf '%s' "$PROBE_LOG" )"
 
         # 1. It must survive the run.
@@ -390,7 +392,10 @@ else
         # 3. The fallback must CONFESS. Silently reverting to a temp file is the
         # original defect wearing a different mask.
         _h2="$(mktemp -d)"; chmod 500 "$_h2"
-        _out="$( export HOME="$_h2"; BOX="synthetic.invalid"; CUT_VERSION=v0.0.0-test; eval "$_blk" 2>&1 )"
+        _out="$( export HOME="$_h2"; BOX="synthetic.invalid"; CUT_VERSION=v0.0.0-test
+                  WALK_RECOVER=0; WALK_ABNORMAL=0; TIER=full
+                  WALK_STARTED_AT=2026-01-01T00:00:00Z; WALK_RUN_ID=synthetic-log-test
+                  eval "$_blk" 2>&1 )"
         chmod 700 "$_h2"
         case "$_out" in
             *"TEMPORARY and dies"*) ok "an unwritable log dir is ANNOUNCED, not silently downgraded" ;;

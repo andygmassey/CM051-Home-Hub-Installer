@@ -220,6 +220,7 @@ on:
       # is listed too or editing it would be dark on self-edit.
       - 'scripts/record_walk.sh'
       - 'tests/test_a_completed_walk_records_itself.sh'
+      - 'tests/test_an_aborted_walk_is_adjudicated.sh'
       # A gate must trigger on changes to ITSELF, or it can be quietly
       # narrowed in the very PR that narrows it.
       - 'scripts/tests/test_the_walk_record_says_whether_the_box_was_seeded.sh'
@@ -561,6 +562,10 @@ jobs:
             echo "::error title=CANNOT-RUN (harness, not product)::The walk-recording harness could not set itself up, or scripts/record_walk.sh is absent. NOTHING about the join between a walk and its record has been measured. Re-point the anchors in tests/test_a_completed_walk_records_itself.sh; do not delete the arms."
           fi
           exit "$rc"
+
+      - name: A walk killed mid-probe still lands its canonical abnormal adjudication
+        if: always()
+        run: bash tests/test_an_aborted_walk_is_adjudicated.sh
 
       # ── THE WALK DRIVER ────────────────────────────────────────────────
       #

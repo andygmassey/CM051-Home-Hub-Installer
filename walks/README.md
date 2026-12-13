@@ -41,8 +41,11 @@ than folding it into a fail.
 
 ## Who writes these
 
-`scripts/post_walk_qa.sh <box-host> <version>`, automatically, after it has run
-the box-walk probes against a real installed box. Do not hand-write one.
+`scripts/post_walk_qa.sh <box-host> <version>`, automatically. It writes an
+atomic `IN_PROGRESS` record before the first probe and replaces it with the final
+adjudication. If the walk exits or receives HUP, INT or TERM before that point, the
+same writer recovers the saved run state and writes an `ABNORMAL` record without
+rerunning a probe. Do not hand-write one.
 
 ## Who reads them
 
@@ -66,8 +69,12 @@ Tab-separated `key<TAB>value`. Lines beginning `#` are comments.
 | `version` | the version walked. Checked against the version being published — a record's filename is not evidence, its contents are. |
 | `version_source` | how the version was obtained. `measured(...)` means it was read off the box; anything else means it is an assertion. **Read by the gate since #931** — before that it was written on every run and consumed by nothing, so a record that openly said the version was unverifiable cleared the gate identically to one that measured it. |
 | `artefact_sha256` | sha256 of the DMG the box was walked with. **A version does not identify a build**: `CFBundleShortVersionString` read `1.0.50` for eleven distinct assemblies of that cut, so without this field a walk of any build of a version cleared the gate for every build of it. `publish_release.sh` passes the sha of the file it is about to upload and the gate compares the two — both sides are content hashes. |
-| `artefact_sha256_source` | as `version_source`. `measured(...)` only when the DMG was found on the walked box and hashed **there**. That establishes *which build*, not that it was the one mounted — a DMG in `~/Downloads` may never have been opened. Two copies of the same version on the box is recorded as ambiguity, never resolved by guessing. An asserted hash is refused: a value checked against the file it was copied from always agrees. |
+| `artefact_sha256_source` | as `version_source`. `measured(...)` only when the DMG was found on the walked box and hashed **there**. That establishes *which build*, not that it was the one mounted -- a DMG in `~/Downloads` may never have been opened. Two copies of the same version on the box is recorded as ambiguity, never resolved by guessing. An asserted hash is refused: a value checked against the file it was copied from always agrees. An `ABNORMAL` record may instead retain the driver-side staging hash, explicitly labelled with the missing box re-hash; it can never be `CLEAN` or authorise promotion. |
 | `walked_at` | UTC timestamp |
+| `walk_id` / `walk_started_at` | the per-walk identity and its UTC start, saved before probes begin. Recovery must match both the run ID and box fingerprint, so it cannot consume an older run's evidence. |
+| `record_state` / `termination_reason` | `IN_PROGRESS`, `COMPLETED` or `ABNORMAL`, plus a fixed reason. An abnormal record is never `CLEAN`. |
+| `evidence_log` | operator-local probe log with home prefixes redacted. The raw log is never committed. |
+| `coverage_complete` / `not_measured_coverage` | whether adjudication reached every selected phase, and any manifest coverage that could not finish. Probes without a durable verdict are named as `not_measured_probe`. |
 | `box_fp` | first 16 hex of `sha256(ssh target)`. **A hash, never the host.** This repo is public and the box argument is routinely `user@address`. The hash still distinguishes two walks on one box from one walk on each of two. |
 | `pass` / `fail` / `cannot_run` / `broken` | the four counts from `run_box_walk.sh` |
 | `counts_scope` | **which population those four counts describe.** The writer emits `box_walk_probes_only(phase1); verdict+qa_exit cover all phases` — so the counts are NOT the whole suite, and reading them as a total understates what ran. `verdict` and `qa_exit` are the whole-suite result. This field was emitted by `post_walk_qa.sh` and undocumented here until 2026-08-29; a field table that omits a field the writer emits is worse than no table, because it reads as complete. |
