@@ -356,8 +356,9 @@ _ks_bounded() {
 # the tick); and the shared ingest slot, so a derive never reads the graph
 # while an ingest or enrich slice is half-way through writing it. It holds no
 # model, so it holds the slot for seconds. Every tick that does not reach the
-# runner records why in the runner's own status file, and a ceiling (3 ticks in
-# a row, or 12h) runs it anyway under taskpolicy -b; see the wrapper header.
+# runner records why in the runner's own status file. A ceiling (3 ticks in a
+# row, or 12h) overrides load deferral and keeps retrying the slot without
+# bypassing it; see the wrapper header.
 _install_derive_preferences_agent() {
     local label="com.ostler.derive-preferences"
     local plist="${HOME}/Library/LaunchAgents/${label}.plist"
@@ -385,6 +386,7 @@ _install_derive_preferences_agent() {
 	# (last_run_at, node count) so the Doctor and the walk probe are not fooled.
 	#
 	# THE CEILING: 3 no-pass ticks or 12h override the load deferral, never a Pause.
+	# The same no-pass count keeps a tick retrying the ingest slot, never bypassing it.
 	# CADENCE: launchd ticks every 30 min; until a pass WRITES nodes (or 6 passes
 	# ran) every tick may pass, then one per 6h. A first pass under first-run load
 	# is often empty. State: state/derive-preferences.cadence (kept over reboot and
@@ -580,7 +582,14 @@ _install_derive_preferences_agent() {
 	    # shellcheck source=/dev/null
 	    . "$_slot_lib"
 	    if ! ostler_slot_acquire "derive-preferences"; then
-	        _skip yielded "the ingest slot is busy; an import or enrich slice holds it"
+	        if [[ "$CONSEC" -ge "$(_num "$CEILING_N")" ]]; then
+	            log "slot ceiling reached (${CONSEC} ticks in a row with no pass); retrying the shared slot in this tick"
+	            until ostler_slot_acquire "derive-preferences"; do
+	                sleep "${OSTLER_SLOT_POLL_SECS:-5}"
+	            done
+	        else
+	            _skip yielded "the ingest slot is busy; an import or enrich slice holds it"
+	        fi
 	    fi
 	    _rc=0
 	    ostler_slot_run "${CMD[@]}" >>"$LOG_FILE" 2>&1 || _rc=$?
@@ -4257,14 +4266,14 @@ _ostler_promote_prelaunch_tree() {
 
     # RE-ARM THE STORE CREDENTIAL AGAINST THE PATH THAT NOW EXISTS.
     #
-    # _ostler_write_store_curl_config (defined :9695) captures the path BY
+    # _ostler_write_store_curl_config (defined :9704) captures the path BY
     # VALUE and never re-reads it:
-    #     :9696   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
-    #     :9741   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
-    # Its two top-level arming calls are :9750 and :17826, both of which run
+    #     :9705   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
+    #     :9750   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
+    # Its two top-level arming calls are :9759 and :17835, both of which run
     # while _ostler_set_paths still has OSTLER_DIR bound to the
-    # /tmp/ostler-prelaunch-<pid> staging tree. :4243 above has just deleted
-    # that tree and :4247 has just rebound OSTLER_DIR to the final one, so
+    # /tmp/ostler-prelaunch-<pid> staging tree. :4252 above has just deleted
+    # that tree and :4256 has just rebound OSTLER_DIR to the final one, so
     # from this point the armed array held `-K <a path that no longer exists>`.
     #
     # WHAT THAT LOOKS LIKE FROM THE OUTSIDE, and why it cost three agents a
@@ -4276,16 +4285,16 @@ _ostler_promote_prelaunch_tree() {
     #
     # THE FILE MOVES, THE VALUE DOES NOT. This is NOT a new class and this
     # comment should not pretend to have found one. install.sh already carries
-    # it four times over, all catalogued at :714: #177 baked a staging path
+    # it four times over, all catalogued at :723: #177 baked a staging path
     # into the ollama-logrotate and ollama agent plists, #578 did it in nine
     # more plists, and the store-credential wiring default did it too. The
-    # WhatsApp Web session path did it again at :18621, where the note reads
+    # WhatsApp Web session path did it again at :18630, where the note reads
     # "The config FILE is promoted onto ~/.ostler/ later; the VALUE inside it
     # is not." This is the fifth. Counting it correctly matters, because the
     # recurrence is the finding.
     #
     # AND THE FIX BELOW IS AN INSTANCE FIX, WHICH THE FILE HAS ALREADY WARNED
-    # IS NOT ENOUGH. :18638 says of the previous one that its gate "is keyed to
+    # IS NOT ENOUGH. :18647 says of the previous one that its gate "is keyed to
     # the PLISTS by name", and that a gate keyed to a name does not cover a
     # class. The same is true of the gate added with this change: it is keyed
     # to THIS array. A gate that enumerates every staging-time capture and
@@ -4294,13 +4303,13 @@ _ostler_promote_prelaunch_tree() {
     # only changes that do. It is owed, not done.
     #
     # GUARDED, because promote has one call site EARLIER IN THE FILE than the
-    # writer's own definition: :7041 against a definition at :9695. Top-level
+    # writer's own definition: :7050 against a definition at :9704. Top-level
     # source order is execution order, so on that path the function does not
     # exist yet, and an unguarded call would print "command not found" and,
     # behind `|| true`, do nothing while looking applied. That path is harmless
-    # anyway: both armings (:9750, :17826) then run with OSTLER_DIR ALREADY
+    # anyway: both armings (:9759, :17835) then run with OSTLER_DIR ALREADY
     # rebound. The defect bites only when promote runs AFTER them, which is the
-    # :20835 / :21013 / :21170 / :21615 path. There the
+    # :20844 / :21022 / :21179 / :21624 path. There the
     # writer is defined, OSTLER_DIR is already final, and this call is the one
     # that actually closes the defect described above.
     if declare -f _ostler_write_store_curl_config >/dev/null 2>&1; then
@@ -19887,7 +19896,7 @@ fi
 # Rust PR in ostler-assistant, filed as issue #1976; its call site would
 # be here, after the binary is staged and before the LaunchAgent starts.
 
-OSTLER_ASSISTANT_VERSION="${OSTLER_ASSISTANT_VERSION:-0.5.50}"
+OSTLER_ASSISTANT_VERSION="${OSTLER_ASSISTANT_VERSION:-0.5.51}"
 
 # Hard-coded last-known-good release. The fallback path below
 # retries against this version if the primary URL returns 404 /
@@ -20000,7 +20009,7 @@ OSTLER_ASSISTANT_TARGET="${OSTLER_ASSISTANT_TARGET:-aarch64-apple-darwin}"
 # A real 64-hex value => an ADDITIONAL hard check layered on top of
 # the Team-ID signature gate. Override at install time with
 # OSTLER_ASSISTANT_TARBALL_SHA256 for a bespoke release stream.
-DEFAULT_ASSISTANT_TARBALL_SHA256="bac1b9896c866d33147b6008f3214859f9f8eddf5e5c7d9b4147896ede054e56"
+DEFAULT_ASSISTANT_TARBALL_SHA256="6827f62d1fdb30533dc8a94a9784feefba1b488aed6070a0bb327e78042ebef6"
 # The FALLBACK's own digest. HR015 #583: there was only ever ONE baked pin, and
 # the retry re-pointed the URLs without re-pointing it, so the fallback tarball
 # was checked against the PRIMARY's digest, mismatched, and the install aborted
@@ -22302,7 +22311,7 @@ services:
   #     AND the Obsidian vault at ~/Ostler/Wiki/_images/
   #     (no 11GB duplication). Read-only into the container.
   wiki-site:
-    image: ghcr.io/creativemachines-ai/ostler-wiki-site@sha256:2a3899679694d53cd339989a74183959f4d69dd3671554ffc91fdd35726a116a
+    image: ghcr.io/creativemachines-ai/ostler-wiki-site@sha256:4bbf93d8413f41bb21fc5dab65fc0a21359537136b74ecb689b6ea5d0459e268
     container_name: ostler-wiki-site
     # NO ports: STANZA, AND DO NOT RESTORE ONE (#1594).
     #
@@ -22345,7 +22354,7 @@ services:
   # srcs (see compiler/obsidian.py::convert_image_srcs in CM044) resolve against the same
   # content the wiki-site mounts.
   wiki-compiler:
-    image: ghcr.io/creativemachines-ai/ostler-wiki-compiler@sha256:7cf5a3bd58aec080259837cb005724db743b6e25b8b0a3749456cbb61748159d
+    image: ghcr.io/creativemachines-ai/ostler-wiki-compiler@sha256:136037af63be210fd05c6a4e7ac5f057adef05a41cb116067e6a665610dcd90b
     container_name: ostler-wiki-compiler
     profiles: [compile]
     # Quarter weight in the 2-vCPU VM: serving containers win while it renders.
@@ -24099,7 +24108,7 @@ OSTLER_KNOWLEDGE_COLLECTIONS="evernote_knowledge:searched apple_notes_knowledge:
 # The assistant tag the verdicts above were read at. MUST equal the default of
 # OSTLER_ASSISTANT_VERSION; see the note above for why that coupling is the
 # whole anti-rot mechanism.
-OSTLER_KNOWLEDGE_READER_VERSION="0.5.50"
+OSTLER_KNOWLEDGE_READER_VERSION="0.5.51"
 # 🔴 READINESS TESTS THE SURFACE THE NEXT STATEMENT ACTUALLY USES (#566).
 #
 # THIS LOOP USED TO READ:

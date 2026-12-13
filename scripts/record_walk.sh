@@ -66,6 +66,12 @@
 #
 #   scripts/record_walk.sh --host <ssh-target> [--version vX.Y.Z]
 #                          [--walk-verdict <0|1|2>] [--console "<who, when>"]
+#                          [--abnormal]
+#
+# --abnormal is the ttywalk EXIT-trap hand-off for a launched walk that did not
+# reach normal adjudication. The writer requires saved state matching the run ID,
+# version and box fingerprint, and recovers it without running another probe.
+# Missing state is CANNOT-RUN. A plain CANNOT-RUN still declines, as before.
 #
 # --version is read off the box when not given: ~/.walk-artefact-version, which
 # ttywalk.sh writes from the mounted bundle's CFBundleShortVersionString. A
@@ -99,6 +105,7 @@ HOST=""
 VERSION=""
 WALK_VERDICT=""
 CONSOLE=""
+ABNORMAL=0
 
 say() { printf '%s\n' "$*"; }
 
@@ -120,19 +127,23 @@ while [[ $# -gt 0 ]]; do
         --version)       VERSION="${2:-}"; shift 2 ;;
         --walk-verdict)  WALK_VERDICT="${2:-}"; shift 2 ;;
         --console)       CONSOLE="${2:-}"; shift 2 ;;
+        --abnormal)      ABNORMAL=1; shift ;;
         -h|--help)       sed -n '2,84p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *)               cannot "unknown argument: $1" ;;
     esac
 done
 
 [[ -n "$HOST" ]] || cannot "--host is required (the ssh target the walk ran against)"
+if [[ "$ABNORMAL" -eq 1 && "$WALK_VERDICT" != "2" ]]; then
+    cannot "--abnormal requires --walk-verdict 2; a normal adjudication must not be relabelled"
+fi
 
 # ── PRECONDITION: DID THE WALK REACH A CONCLUSION ────────────────────────
 #
-# Only 2 declines. An empty value means nobody told us, and a human invoking
-# this by hand has already made the judgement -- refusing them would be a gate
-# guessing at intent it was never given.
-if [[ "$WALK_VERDICT" == "2" ]]; then
+# Only a plain 2 declines. The explicit abnormal hand-off instead preserves the
+# launched run's partial evidence. An empty value means nobody told us, and a
+# human invoking this by hand has already made the judgement.
+if [[ "$WALK_VERDICT" == "2" && "$ABNORMAL" -eq 0 ]]; then
     decline "the install walk adjudicated CANNOT-RUN, so the box is not in a state any probe can describe. Grading it would write a record that looks like evidence about ${VERSION:-this build} and is not."
 fi
 
@@ -230,7 +241,13 @@ say ""
 # 2 are ordinary outcomes of a walk that found something, and both still write
 # a record. See the header.
 qa_rc=0
-if [[ -n "$CONSOLE" ]]; then
+if [[ "$ABNORMAL" -eq 1 ]]; then
+    if [[ -n "$CONSOLE" ]]; then
+        OSTLER_WALK_ABNORMAL=1 OSTLER_CONSOLE_WALK="$CONSOLE" "$QA" "$HOST" "$VERSION" || qa_rc=$?
+    else
+        OSTLER_WALK_ABNORMAL=1 "$QA" "$HOST" "$VERSION" || qa_rc=$?
+    fi
+elif [[ -n "$CONSOLE" ]]; then
     OSTLER_CONSOLE_WALK="$CONSOLE" "$QA" "$HOST" "$VERSION" || qa_rc=$?
 else
     "$QA" "$HOST" "$VERSION" || qa_rc=$?

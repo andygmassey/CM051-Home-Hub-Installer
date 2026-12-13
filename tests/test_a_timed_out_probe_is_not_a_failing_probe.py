@@ -631,6 +631,74 @@ else:
     bad("the settling-specific cap leaked to an unrelated probe")
 
 print()
+print("--- post-tag audit: only the two measured fast-read outliers are tightened ---")
+_expected_measured = {
+    "care_rules_present_in_workspace_agents_md": 40,
+    "converge_kill_is_recorded": 40,
+}
+if vcm.BOX_WALK_MEASURED_TIMEOUT_SECONDS == _expected_measured:
+    ok("the two caps are 40s, exactly 20x their 2s observed maxima")
+else:
+    bad(f"measured cap table drifted: {vcm.BOX_WALK_MEASURED_TIMEOUT_SECONDS!r}")
+
+for _name, _cap in _expected_measured.items():
+    write_probe(_name, "#!/bin/bash\nsleep 2\necho 'VERDICT: PASS'\nexit 0\n")
+    vcm.BOX_WALK_MEASURED_TIMEOUT_SECONDS[_name] = 1
+    try:
+        _expired = run(_name)
+    finally:
+        vcm.BOX_WALK_MEASURED_TIMEOUT_SECONDS[_name] = _cap
+    if (_expired.status == "CANNOT-RUN" and "NOTHING was measured" in _expired.detail
+            and "measured-duration timeout" in _expired.detail):
+        ok(f"{_name}: real expiry is CANNOT-RUN and names the measured cap")
+    else:
+        bad(f"{_name}: real expiry produced {_expired.status!r}: {_expired.detail!r}")
+
+    write_probe(_name, "#!/bin/bash\necho 'VERDICT: PASS'\nexit 0\n")
+    captured.clear()
+    vcm.subprocess.run = _fake_run
+    try:
+        run(_name)
+    finally:
+        vcm.subprocess.run = _orig_subprocess_run
+    if captured.get("timeout") == _cap:
+        ok(f"{_name}: the replay path receives its {_cap}s cap")
+    else:
+        bad(f"{_name}: replay timeout={captured.get('timeout')!r}, expected {_cap}")
+
+    _statuses = []
+    for _rc in (0, 1, vcm.EX_CANNOT_RUN):
+        class _StatusCompleted:
+            returncode = _rc
+            stdout = b"VERDICT: synthetic control\n"
+            stderr = b""
+        vcm.subprocess.run = lambda *args, **kwargs: _StatusCompleted()
+        try:
+            _statuses.append(run(_name).status)
+        finally:
+            vcm.subprocess.run = _orig_subprocess_run
+    if _statuses == ["PASS", "FAIL", "CANNOT-RUN"]:
+        ok(f"{_name}: exit 0/1/78 still mean PASS/FAIL/CANNOT-RUN")
+    else:
+        bad(f"{_name}: product verdict mapping changed: {_statuses!r}")
+
+os.environ["OSTLER_BOX_WALK_PROBE_TIMEOUT_SECONDS"] = "7"
+_original_global_cap = vcm.BOX_WALK_PROBE_TIMEOUT_SECONDS
+vcm.BOX_WALK_PROBE_TIMEOUT_SECONDS = 7
+captured.clear()
+vcm.subprocess.run = _fake_run
+try:
+    run("care_rules_present_in_workspace_agents_md")
+finally:
+    vcm.subprocess.run = _orig_subprocess_run
+    vcm.BOX_WALK_PROBE_TIMEOUT_SECONDS = _original_global_cap
+    os.environ.pop("OSTLER_BOX_WALK_PROBE_TIMEOUT_SECONDS", None)
+if captured.get("timeout") == 7:
+    ok("an explicit global timeout still overrides the measured default")
+else:
+    bad(f"explicit global timeout was ignored: {captured.get('timeout')!r}")
+
+print()
 print("--- people-count timeout reader keeps curl config argv intact under zsh ---")
 _fake_home = work / "fake-home"
 _fake_conf = _fake_home / ".ostler" / "secrets" / "store-curl.conf"
