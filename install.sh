@@ -41478,6 +41478,10 @@ if [ "$WIKI_BASELINE_RC" -eq 0 ]; then
                 printf "%s wiki-summaries: slot acquired via the shared library, compiling.\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
                 _out="$(mktemp -t wiki-summaries.XXXXXX)" || exit 1
                 _rc=0
+                if ! command -v ostler_slot_run >/dev/null 2>&1; then
+                    printf "%s wiki-summaries: the shared slot library has no bounded payload runner; cannot compile safely.\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+                    exit 1
+                fi
                 ostler_slot_run /bin/sh -c "exec \"\$@\" >\"\$0\" 2>&1" "$_out" \
                     docker compose --profile compile run --rm -T wiki-compiler </dev/null || _rc=$?
                 sed -E "$_scrub" "$_out" || true

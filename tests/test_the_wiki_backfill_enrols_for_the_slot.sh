@@ -188,6 +188,9 @@ grep -qF 'OSTLER_SLOT_STALL_SECS=0' "$BODY" \
 ! grep -qF 'unbounded_reason' "$BODY" \
     && ok "(4c) no unbounded-holder exception remains" \
     || no "(4c) the old unbounded-holder exception is still present"
+grep -qF 'command -v ostler_slot_run' "$BODY" \
+    && ok "(4d) an unavailable bounded runner fails closed" \
+    || no "(4d) the launcher does not guard the runtime library dependency"
 
 echo
 echo "ARM 5: THE MUTANT. The pre-fix hand-rolled loop must enrol NOTHING."
