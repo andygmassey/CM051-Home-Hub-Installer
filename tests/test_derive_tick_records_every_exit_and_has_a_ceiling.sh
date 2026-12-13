@@ -30,6 +30,8 @@
 #      the after-import marker, and the next free tick runs through the slot.
 #  7b  six busy ticks do not become indefinite starvation: the next tick keeps
 #      acquiring until the synthetic holder releases, then the runner executes.
+#  7c  the REAL install-time wiki holder runs under the bounded slot runner:
+#      a waiting derive tick completes, while an uncontended compile is left alone.
 #   8  the after-import marker forces one pass and is consumed.
 #   8b an empty pass never becomes last_completed_at, on upgrade or a live tick.
 #   9  no venv writes cannot_start; a runner that leaves no record is recorded
@@ -273,6 +275,90 @@ grep -q 'slot_run .*derive_runner' "${O}/slot.log" 2>/dev/null && ok "the eventu
     || bad "eventual pass bypassed the slot: $(cat "${O}/slot.log" 2>/dev/null)"
 grep -q 'slot ceiling reached (6 ticks in a row with no pass)' "${O}/logs/derive-preferences.log" \
     && ok "the log names the starvation ceiling" || bad "no slot-ceiling line in the derive log"
+
+echo "7c: the real install-time wiki holder yields the slot to derive"
+new_box b7c
+mkdir -p "${O}/state" "${O}/workspace"
+printf 'consecutive=6\nstreak_started_epoch=1\n' > "${O}/state/derive-preferences-tick.state"
+echo "0.10" > "${H}/load"
+cp "${REPO}/lib/ostler-ingest-slot.sh" "${H}/.ostler/lib/ostler-ingest-slot.sh"
+BACKFILL="${SANDBOX}/install-wiki-backfill.sh"
+awk "/^        nohup bash -c '\$/ { f = 1; next }
+     f && /^        ' _ \"\\\$_wiki_slot\"/ { exit }
+     f { print }" "$INSTALL_SH" > "$BACKFILL"
+[ "$(grep -c . "$BACKFILL" || true)" -ge 20 ] || { echo "CANNOT-RUN: could not extract the install-time wiki launcher"; exit 2; }
+cat > "${BIN}/docker" <<'EOF'
+#!/bin/sh
+printf 'synthetic wiki compile started\n'
+exec sleep 300
+EOF
+chmod +x "${BIN}/docker"
+ostler_public_lookups_flag() { printf 'off\n'; }
+export -f ostler_public_lookups_flag
+SLOT="${O}/workspace/ingest-ollama.lock.d"
+env HOME="$H" PATH="${BIN}:/usr/bin:/bin" OSTLER_DIR="$O" \
+    OSTLER_STATE_DIR="${O}/workspace" OSTLER_INGEST_LOCK="$SLOT" OSTLER_SLOT_STATE_DIR="${O}/ingest-slot" \
+    OSTLER_SLOT_MAX_HOLD_SECS=2 OSTLER_SLOT_WAIT_SECS=1 OSTLER_SLOT_POLL_SECS=1 OSTLER_SLOT_GRACE_SECS=0 \
+    /bin/bash "$BACKFILL" "$SLOT" "$O" "${H}/.ostler/lib/ostler-ingest-slot.sh" \
+    > "${O}/logs/install-wiki-backfill.log" 2>&1 &
+WIKI_PID=$!
+wiki_acquired=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if grep -q 'slot acquired via the shared library' "${O}/logs/install-wiki-backfill.log" 2>/dev/null; then
+        wiki_acquired=1
+        break
+    fi
+    kill -0 "$WIKI_PID" 2>/dev/null || break
+    sleep 1
+done
+if [ "$wiki_acquired" -ne 1 ]; then
+    kill "$WIKI_PID" 2>/dev/null || true
+    wait "$WIKI_PID" 2>/dev/null || true
+    echo "CANNOT-RUN: the real install-time wiki launcher did not acquire its synthetic slot"
+    sed 's/^/  wiki | /' "${O}/logs/install-wiki-backfill.log" 2>/dev/null || true
+    exit 2
+fi
+ok "control: the real install-time wiki launcher holds the shared slot"
+tick OSTLER_STATE_DIR="${O}/workspace" OSTLER_INGEST_LOCK="$SLOT" OSTLER_SLOT_STATE_DIR="${O}/ingest-slot" \
+    OSTLER_SLOT_MAX_HOLD_SECS=2 OSTLER_SLOT_WAIT_SECS=1 OSTLER_SLOT_POLL_SECS=1 OSTLER_SLOT_GRACE_SECS=0 &
+DERIVE_PID=$!
+derive_ran=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if [ -f "${O}/runs.log" ] && [ "$(field outcome)" = "written" ]; then derive_ran=1; break; fi
+    kill -0 "$DERIVE_PID" 2>/dev/null || break
+    sleep 1
+done
+kill "$DERIVE_PID" "$WIKI_PID" 2>/dev/null || true
+wait "$DERIVE_PID" 2>/dev/null || true
+wait "$WIKI_PID" 2>/dev/null || true
+[ "$derive_ran" -eq 1 ] && [ "$(field outcome)" = "written" ] \
+    && ok "the generated derive tick completed through the real slot library" \
+    || bad "derive did not complete while the install-time wiki compile held the slot"
+grep -q 'paused so another job can use the shared slot' "${O}/logs/install-wiki-backfill.log" \
+    && ok "the wiki launcher records a scheduled yield, not a completed compile" \
+    || bad "the wiki launcher did not record its scheduled yield"
+! grep -q 'compile finished OK' "${O}/logs/install-wiki-backfill.log" \
+    && ok "a preempted wiki compile is not reported as finished" \
+    || bad "a preempted wiki compile was reported as finished"
+
+new_box b7c-idle
+cp "${REPO}/lib/ostler-ingest-slot.sh" "${H}/.ostler/lib/ostler-ingest-slot.sh"
+mkdir -p "${O}/workspace"
+SLOT="${O}/workspace/ingest-ollama.lock.d"
+env HOME="$H" PATH="${BIN}:/usr/bin:/bin" OSTLER_DIR="$O" \
+    OSTLER_STATE_DIR="${O}/workspace" OSTLER_INGEST_LOCK="$SLOT" OSTLER_SLOT_STATE_DIR="${O}/ingest-slot" \
+    OSTLER_SLOT_MAX_HOLD_SECS=2 OSTLER_SLOT_WAIT_SECS=1 OSTLER_SLOT_POLL_SECS=1 OSTLER_SLOT_GRACE_SECS=0 \
+    /bin/bash "$BACKFILL" "$SLOT" "$O" "${H}/.ostler/lib/ostler-ingest-slot.sh" \
+    > "${O}/logs/install-wiki-backfill.log" 2>&1 &
+IDLE_WIKI_PID=$!
+sleep 4
+if kill -0 "$IDLE_WIKI_PID" 2>/dev/null && [ ! -f "$SLOT/preempted" ]; then
+    ok "NEGATIVE: with no waiter, the same wiki compile is not preempted at the max-hold deadline"
+else
+    bad "an uncontended install-time wiki compile was preempted"
+fi
+kill "$IDLE_WIKI_PID" 2>/dev/null || true
+wait "$IDLE_WIKI_PID" 2>/dev/null || true
 
 echo "8: the after-import marker forces one pass and is consumed"
 new_box b8

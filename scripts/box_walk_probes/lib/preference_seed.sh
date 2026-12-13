@@ -273,23 +273,6 @@ _ps_find_bundle() {
         return 1
     fi
 
-    # A mounted artefact. The shape is the one ttywalk.sh insists on: an
-    # <app>/Contents/Resources that carries install.sh, which is what makes it
-    # the payload root rather than some other Resources directory.
-    # The mount root is a variable ONLY so this branch is testable. A test
-    # that had to mount a real DMG would not be run, and a branch nothing runs
-    # is the same as a branch that is not there.
-    for _ps_vol in "${OSTLER_PREF_SEED_VOLUMES_DIR:-/Volumes}"/*; do
-        [ -d "${_ps_vol}" ] || continue
-        _ps_res="$(/usr/bin/find "${_ps_vol}" -maxdepth 3 -type d -name Resources -path '*.app/Contents/*' 2>/dev/null | head -1)"
-        [ -n "${_ps_res}" ] || continue
-        [ -f "${_ps_res}/install.sh" ] || continue
-        [ -d "${_ps_res}/cm019_preferences" ] || continue
-        PREFERENCE_SEED_BUNDLE="${_ps_res}/cm019_preferences"
-        PREFERENCE_SEED_BUNDLE_SRC="mounted artefact ${_ps_res}"
-        return 0
-    done
-
     # The payload this walk STAGED onto the box (ttywalk.sh rsyncs STAGE_SRC,
     # the mounted DMG's Resources under --from-dmg, to ~/ostler-ttywalk, and
     # this runner lives two levels below it). Accepted ONLY in the payload-root
@@ -303,6 +286,25 @@ _ps_find_bundle() {
         PREFERENCE_SEED_BUNDLE="${_ps_root}/cm019_preferences"
         PREFERENCE_SEED_BUNDLE_SRC="staged payload ${_ps_root} (the artefact this walk staged)"
         return 0
+    fi
+
+    # More than one artefact can be mounted. Select only the payload whose
+    # install.sh is byte-identical to the one this walk staged on the box;
+    # an arbitrary or stale mount is not evidence about this candidate.
+    _ps_expected="$(_ps_box_exec 'if [ -f "$HOME/ostler-ttywalk/install.sh" ]; then /usr/bin/shasum -a 256 "$HOME/ostler-ttywalk/install.sh" | /usr/bin/cut -d" " -f1; fi' 2>/dev/null)"
+    if [[ "${_ps_expected}" =~ ^[0-9a-f]{64}$ ]]; then
+        for _ps_vol in "${OSTLER_PREF_SEED_VOLUMES_DIR:-/Volumes}"/*; do
+            [ -d "${_ps_vol}" ] || continue
+            _ps_res="$(/usr/bin/find "${_ps_vol}" -maxdepth 3 -type d -name Resources -path '*.app/Contents/*' 2>/dev/null | head -1)"
+            [ -n "${_ps_res}" ] || continue
+            [ -f "${_ps_res}/install.sh" ] || continue
+            [ -d "${_ps_res}/cm019_preferences" ] || continue
+            _ps_candidate="$(/usr/bin/shasum -a 256 "${_ps_res}/install.sh" | /usr/bin/cut -d' ' -f1)"
+            [ "${_ps_candidate}" = "${_ps_expected}" ] || continue
+            PREFERENCE_SEED_BUNDLE="${_ps_res}/cm019_preferences"
+            PREFERENCE_SEED_BUNDLE_SRC="mounted artefact ${_ps_res}; install.sh matches the box's staged payload"
+            return 0
+        done
     fi
 
     # Last, and only when asked for by name. See the comment above.

@@ -34,4 +34,23 @@ grep -q 'com.creativemachines.ostler.editor-frontpage' "$OES"; arm "OES kickstar
 c="$(grep -n 'editor-frontpage' "$OES" | head -1 | cut -d: -f1)"; d="$(grep -n 'ostler.context-refresh >' "$OES" | head -1 | cut -d: -f1)"
 [ -n "$c" ] && [ -n "$d" ] && [ "$c" -lt "$d" ]; arm "profile compile precedes the digest refresh" $?
 grep -v 'editor-frontpage' "$OES" | grep -q 'editor-frontpage'; arm "MUST-FAIL: stripped OES has no compile" $([ $? -eq 0 ] && echo 1 || echo 0)
+
+V="$T/volumes"; S="$T/staged"
+mkdir -p "$V/aaa-old/OstlerInstaller.app/Contents/Resources/cm019_preferences" \
+  "$V/zzz-candidate/OstlerInstaller.app/Contents/Resources/cm019_preferences" "$S"
+printf 'older\n' > "$V/aaa-old/OstlerInstaller.app/Contents/Resources/install.sh"
+printf 'candidate\n' > "$V/zzz-candidate/OstlerInstaller.app/Contents/Resources/install.sh"
+printf 'candidate\n' > "$S/install.sh"
+probe_mounted() {
+  ( export OSTLER_PREF_SEED_VOLUMES_DIR="$V"; unset OSTLER_CM019_BUNDLE OSTLER_ALLOW_INSTALLED_APP_BUNDLE
+    . "$LIB" >/dev/null 2>&1
+    _ps_box_exec() { shasum -a 256 "$S/install.sh" | cut -d' ' -f1; }
+    if _ps_find_bundle; then echo "$PREFERENCE_SEED_BUNDLE"; else echo NONE; fi )
+}
+r="$(probe_mounted)"
+[ "$r" = "$V/zzz-candidate/OstlerInstaller.app/Contents/Resources/cm019_preferences" ]
+arm "two mounted payloads: only the one matching the box's staged install.sh is selected" $?
+printf 'not-the-staged-payload\n' > "$S/install.sh"
+r="$(probe_mounted)"; [ "$r" = "NONE" ]
+arm "MUST-FAIL: no mounted payload matching the box's staged install.sh is refused" $?
 echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]
