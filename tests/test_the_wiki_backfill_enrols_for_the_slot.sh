@@ -178,10 +178,16 @@ grep -qE 'GAVE UP|attempt [0-9]+ of|_try -le' "$BODY" \
     || ok "(3d) no attempt cap: the acquire blocks, which is what test_ingest_offpeak_throttle.sh requires"
 
 echo
-echo "ARM 4: the launcher records WHY it carries no max-hold watchdog"
-grep -qF 'unbounded_reason' "$BODY" \
-    && ok "(4) the reason is written into the lock dir, not left in a comment" \
-    || no "(4) a reader of the lock dir cannot tell why this holder is unbounded"
+echo "ARM 4: the launcher bounds a contended hold without misreading Docker as stalled"
+grep -qF 'ostler_slot_run /bin/sh' "$BODY" \
+    && ok "(4a) the real payload runs under the max-hold watchdog" \
+    || no "(4a) the install-time holder bypasses the bounded payload runner"
+grep -qF 'OSTLER_SLOT_STALL_SECS=0' "$BODY" \
+    && ok "(4b) only the container-blind CPU-stall watchdog is disarmed" \
+    || no "(4b) a working container can be mistaken for a stalled host process"
+! grep -qF 'unbounded_reason' "$BODY" \
+    && ok "(4c) no unbounded-holder exception remains" \
+    || no "(4c) the old unbounded-holder exception is still present"
 
 echo
 echo "ARM 5: THE MUTANT. The pre-fix hand-rolled loop must enrol NOTHING."

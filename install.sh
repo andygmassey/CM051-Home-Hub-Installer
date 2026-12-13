@@ -41398,15 +41398,10 @@ if [ "$WIKI_BASELINE_RC" -eq 0 ]; then
         # wrapper uses, which is on the box by this point (written and
         # chmod'd at §3.x, ~install.sh:11229 and :12097).
         #
-        # DELIBERATELY NOT ostler_slot_run. That wraps the payload in the
-        # max-hold watchdog, and a first-run summary compile legitimately
-        # runs for hours; arming a 180s bound against it would kill the very
-        # thing this block exists to start. Acquire and release directly, and
-        # record WHY no watchdog is attached in the lock dir itself, so the
-        # next person reading it is told rather than left to infer. Nothing
-        # can steal the slot from us meanwhile: a waiter reclaims only when
-        # the holder PID is DEAD (_ostler_slot_reclaim_if_dead), and a waiter
-        # whose patience runs out yields, it does not take.
+        # Run the payload through ostler_slot_run. A first-run summary compile
+        # may run for hours while the box is idle, but once another feed enrols
+        # the existing max-hold watchdog stops it at a watermarked boundary so
+        # the waiter gets a turn. The next wiki tick resumes the compile.
         #
         # AND IT MUST NEVER AGAIN EXIT WITHOUT WRITING A LINE. Every attempt,
         # every yield, and the final give-up all print, so a 0-byte log is
@@ -41452,6 +41447,11 @@ if [ "$WIKI_BASELINE_RC" -eq 0 ]; then
             export OSTLER_TZ
             _slot_lib_active=0
             if [ -r "$_lib" ]; then
+                # The Docker client burns no host CPU while the container works.
+                # Disable only the CPU-stall watchdog; the max-hold watchdog
+                # still yields the slot when another feed is waiting.
+                OSTLER_SLOT_STALL_SECS=0
+                export OSTLER_SLOT_STALL_SECS
                 # shellcheck source=/dev/null
                 if . "$_lib" 2>/dev/null; then
                     command -v ostler_slot_acquire >/dev/null 2>&1 && _slot_lib_active=1
@@ -41474,21 +41474,19 @@ if [ "$WIKI_BASELINE_RC" -eq 0 ]; then
                         "$(cat "$_slot/pid" 2>/dev/null || echo "not recorded")"
                     sleep 10
                 done
-                # NOT ostler_slot_run, which wiki-recompile-tick.sh does use.
-                # The difference is about WHEN: a preempted tick is retried by
-                # the next tick, and the install-time backfill has no next tick
-                # for a day. A first-run summary compile legitimately runs for
-                # hours, so a 180s bound would kill the thing this block exists
-                # to start. Nothing can take the slot meanwhile: a waiter
-                # reclaims only when the holder PID is dead, and a waiter out
-                # of patience yields rather than takes. The reason is written
-                # into the lock dir so a reader is told, not left to infer.
-                printf "%s\n" "first-run summary compile: no max-hold watchdog, a compile may legitimately run for hours" \
-                    > "$_slot/unbounded_reason" 2>/dev/null || true
                 trap "ostler_slot_release 2>/dev/null || true" EXIT
                 printf "%s wiki-summaries: slot acquired via the shared library, compiling.\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-                docker compose --profile compile run --rm -T wiki-compiler </dev/null 2>&1 | sed -E "$_scrub"
-                if [ "${PIPESTATUS[0]}" -eq 0 ]; then
+                _out="$(mktemp -t wiki-summaries.XXXXXX)" || exit 1
+                _rc=0
+                ostler_slot_run /bin/sh -c "exec \"\$@\" >\"\$0\" 2>&1" "$_out" \
+                    docker compose --profile compile run --rm -T wiki-compiler </dev/null || _rc=$?
+                sed -E "$_scrub" "$_out" || true
+                rm -f "$_out"
+                if [ -f "$_slot/preempted" ]; then
+                    printf "%s wiki-summaries: paused so another job can use the shared slot; the next wiki tick resumes the compile.\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+                    exit 0
+                fi
+                if [ "$_rc" -eq 0 ]; then
                     printf "%s wiki-summaries: compile finished OK.\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
                     exit 0
                 fi
