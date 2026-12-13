@@ -282,9 +282,9 @@ def test_a_real_extra_named_person_in_one_store_still_fails(world, tmp_path):
     assert v.startswith("FAIL"), text
     assert "oxigraph=3 doctor=4 differ by 1" in text, text
     # and in the graph only, against the fixture cap of 2. Three named graph
-    # people with no vector are the embed queue (v1.0.121: the probe reads only
-    # after it drains); here the vector writer's own marker (people_index.tsv)
-    # says a run that began AFTER they were first seen completed and they are
+    # people with no vector make this a mismatch with a pending embed queue, so
+    # the drain discriminator still applies. The writer's own marker says a run
+    # that began AFTER they were first seen completed and they are
     # still missing, so they are a drop and are graded (FAIL), not waited on.
     for slug in ("y1", "y2", "y3"):
         world.node(slug, "Ben Ross " + slug)
