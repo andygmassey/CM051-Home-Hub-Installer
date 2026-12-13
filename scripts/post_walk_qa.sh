@@ -382,7 +382,7 @@ EXPECTED_FILE="${EXPECTED_FILE:-${PROBE_LOG}.expected}"
 # verdict to this file as it goes, with the seed fixture present, and the replay
 # below reads it instead of running the script again after the forgets.
 if [[ "$WALK_RECOVER" -eq 0 ]]; then
-    OSTLER_PHASE1_VERDICTS="$(mktemp -t ostler-phase1-verdicts)"
+    OSTLER_PHASE1_VERDICTS="$(mktemp "${TMPDIR:-/tmp}/ostler-phase1-verdicts.XXXXXX")"
 fi
 export OSTLER_PHASE1_VERDICTS
 # THIS WALK'S IDENTITY, written at the top of the verdicts file and re-measured
