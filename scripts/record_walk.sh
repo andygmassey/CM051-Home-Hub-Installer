@@ -69,8 +69,9 @@
 #                          [--abnormal]
 #
 # --abnormal is the ttywalk EXIT-trap hand-off for a launched walk that did not
-# reach normal adjudication. The writer recovers its saved run without running
-# another probe. A plain CANNOT-RUN still declines, as before.
+# reach normal adjudication. The writer requires saved state matching the run ID,
+# version and box fingerprint, and recovers it without running another probe.
+# Missing state is CANNOT-RUN. A plain CANNOT-RUN still declines, as before.
 #
 # --version is read off the box when not given: ~/.walk-artefact-version, which
 # ttywalk.sh writes from the mounted bundle's CFBundleShortVersionString. A

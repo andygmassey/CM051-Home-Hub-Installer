@@ -203,6 +203,26 @@ check "a normal run replaces the in-progress record with its completed adjudicat
 [ "$(field "$RECORD" coverage_complete)" = "yes; normal adjudication reached the end of the selected phases" ]
 check "normal coverage is not marked incomplete by the recovery logic" $?
 
+mkdir -p "$WORK/empty-store" "$WORK/empty-records"
+env OSTLER_WALK_STORE="$WORK/empty-store" OSTLER_WALK_RECORD_DIR="$WORK/empty-records" \
+    OSTLER_WALK_RUN_ID=synthetic-run-no-state OSTLER_POST_WALK_QA="$FAKE/scripts/post_walk_qa.sh" \
+    bash "$ROOT/scripts/record_walk.sh" --host stub@example.invalid --version v9.9.9 \
+        --walk-verdict 2 --abnormal > "$WORK/no-state.out" 2>&1
+NO_STATE_RC=$?
+[ "$NO_STATE_RC" -eq 2 ] && grep -q 'requires saved state matching' "$WORK/no-state.out" && \
+    [ -z "$(find "$WORK/empty-records" -type f -print -quit)" ]
+check "direct abnormal recording without saved state is CANNOT-RUN and creates no record" $?
+
+mkdir -p "$WORK/wrong-run-records"
+env OSTLER_WALK_RECORD_DIR="$WORK/wrong-run-records" \
+    OSTLER_WALK_RUN_ID=synthetic-run-wrong OSTLER_POST_WALK_QA="$FAKE/scripts/post_walk_qa.sh" \
+    bash "$ROOT/scripts/record_walk.sh" --host stub@example.invalid --version v9.9.9 \
+        --walk-verdict 2 --abnormal > "$WORK/wrong-run.out" 2>&1
+WRONG_RUN_RC=$?
+[ "$WRONG_RUN_RC" -eq 2 ] && grep -q 'requires saved state matching' "$WORK/wrong-run.out" && \
+    [ -z "$(find "$WORK/wrong-run-records" -type f -print -quit)" ]
+check "a wrong run ID cannot bind another run's evidence or create a record" $?
+
 sed '/^[[:space:]]*trap _post_walk_qa_on_exit EXIT$/d' "$FAKE/scripts/post_walk_qa.sh" > "$WORK/post.no-trap"
 cp "$WORK/post.no-trap" "$FAKE/scripts/post_walk_qa.sh"
 unset STUB_NORMAL

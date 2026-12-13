@@ -264,6 +264,10 @@ if [[ "$WALK_ABNORMAL" -eq 1 && -n "$WALK_RUN_ID" && -n "$CUT_VERSION" ]]; then
         break
     done < <(ls -t "${_state_dir}/${CUT_VERSION}-"*.log.state 2>/dev/null)
 fi
+if [[ "$WALK_ABNORMAL" -eq 1 && "$WALK_RECOVER" -eq 0 ]]; then
+    echo "CANNOT-RUN: abnormal recording requires saved state matching this run ID, version and box fingerprint; no run is invented" >&2
+    exit 2
+fi
 
 echo "════════════════════════════════════════════════════════════"
 echo " POST-WALK QA"
