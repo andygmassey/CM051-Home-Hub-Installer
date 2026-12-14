@@ -512,7 +512,7 @@
              "items": [],
 --- /dev/null
 +++ b/hub_contract.yaml
-@@ -0,0 +1,7080 @@
+@@ -0,0 +1,7082 @@
 +{
 + "auth_schemes": {
 +  "admin_token": {
@@ -6833,6 +6833,8 @@
 +   "response_fields": [
 +    "cannot_check",
 +    "degraded",
++    "disabled",
++    "disabled_reason",
 +    "error",
 +    "generated_at",
 +    "items",
@@ -13762,11 +13764,10 @@
          "limit": limit,
          "count": len(items),
      }
-@@ -9346,22 +11460,50 @@
-             "degraded": True,
+@@ -9347,26 +11461,169 @@
              "reason": f"tidy engine unavailable: {exc}",
          }
-+
+ 
 +    return _contacts_diff_cached(TidyEngine)
 +
 +
@@ -13791,7 +13792,7 @@
 +_contacts_diff_lock = threading.Lock()
 +_contacts_diff_state = {"report": None, "as_of": 0.0, "building": False,
 +                        "last_error": "", "started": 0.0}
- 
++
 +
 +def _contacts_diff_build(engine_cls) -> None:
      engine = None
@@ -13824,10 +13825,10 @@
          if engine is not None:
              try:
                  engine.close()
-@@ -9369,6 +11511,121 @@
-                 pass
- 
- 
++            except Exception:
++                pass
++
++
 +def _contacts_diff_kick(engine_cls) -> None:
 +    """Start a background build unless one is running. Caller holds the lock."""
 +    if _contacts_diff_state["building"]:
@@ -13937,15 +13938,13 @@
 +        except Exception as exc:  # noqa: BLE001 - one bad note never aborts the batch
 +            try:
 +                _quarantine_quick_note(entry, "error:" + type(exc).__name__)
-+            except Exception:
-+                pass
+             except Exception:
+                 pass
 +            out["quarantined"] += 1
 +    return out
-+
-+
- def api_ingest_ios(payload):
-     """Accept a batch from the CM031 iOS companion app.
  
+ 
+ def api_ingest_ios(payload):
 @@ -9385,7 +11642,15 @@
      (meetings, calendar) already keyed by date. The graph write is
      best-effort: a graph failure never fails the ingest (the JSONL spool
@@ -14032,10 +14031,12 @@
      here = os.path.dirname(os.path.abspath(__file__))
      if here not in sys.path:
          sys.path.insert(0, here)
-@@ -9806,9 +12090,34 @@
+@@ -9804,11 +12088,36 @@
+         sys.path.insert(0, here)
+     import browsing_enrich
      return browsing_enrich
- 
- 
++
++
 +def _knowledge_store_up():
 +    """The catch-up predicate: the supervisor's --probe-ports verdict, via
 +    ostler_fda.sink_health.stores_answer (Qdrant AND Oxigraph through the
@@ -14056,8 +14057,8 @@
 +            return _bn()._q(QDRANT_URL, "/collections") is not None
 +        except Exception:
 +            return False
-+
-+
+ 
+ 
  def _enrich_summarise(job):
      bn = _bn()
      text = job.get("text") or ""
@@ -14089,21 +14090,13 @@
              _ENRICH_QUEUE.start()
          return _ENRICH_QUEUE
  
-@@ -9891,190 +12205,654 @@
- 
-     An explicit user action: the text skip list does not apply, the
-     sensitive-domain filter still does. The visit is stored (or reused),
--    then a Knowledge item is written asynchronously by the summary worker
--    into the SAME collection and shape the Evernote / Notes / Obsidian /
--    Notion importers use, so the CM044 Knowledge wing renders it unchanged.
--    The raw text is dropped once summarised.
+@@ -9895,186 +12209,650 @@
+     into the SAME collection and shape the Evernote / Notes / Obsidian /
+     Notion importers use, so the CM044 Knowledge wing renders it unchanged.
+     The raw text is dropped once summarised.
 -    """
 -    import uuid as _uuid
 -    import time as _time
-+    then a Knowledge item is written asynchronously by the summary worker
-+    into the SAME collection and shape the Evernote / Notes / Obsidian /
-+    Notion importers use, so the CM044 Knowledge wing renders it unchanged.
-+    The raw text is dropped once summarised.
 +    """
 +    # Rule 0.8: Save to Knowledge is browser capture too, so it pauses
 +    # without Ostler Pro exactly like api_safari_ingest. (CM051-only line:
@@ -14921,23 +14914,22 @@
  
      # Derive hub_status from service health + queue depth.
      all_healthy = all(s.get("healthy") for s in services.values())
-@@ -10437,20 +13215,54 @@
- 
- 
+@@ -10439,18 +13217,52 @@
  # ── Wiki hydration status endpoint (CM044 #624 Part B) ───────────────
-+
-+
+ 
+ 
+-def _wiki_people_count():
+-    """Qdrant people-collection point count, or None if unreachable.
 +_WIKI_PEOPLE_PAYLOAD = ["display_name", "given_name", "family_name",
 +                        "emails", "phones", "icloud_uid"]
  
- 
- def _wiki_people_count():
--    """Qdrant people-collection point count, or None if unreachable.
-+    """Customer-visible people in the Qdrant ``people`` collection, or None if
-+    unreachable.
- 
 -    None (unreachable) is reported as 'pending', never 'done': we must
 -    not claim contacts are loaded when we cannot actually see them.
++
++def _wiki_people_count():
++    """Customer-visible people in the Qdrant ``people`` collection, or None if
++    unreachable.
++
 +    v1.0.121: counts the points that pass ``people_rules.is_countable_person``
 +    (the ONE definition of a person for counting, see people_rules.py), not
 +    the raw ``points_count``. The raw number also counted points for unnamed
@@ -15093,7 +15085,7 @@
              visible.append(it)
      interests = visible
  
-@@ -10815,14 +13682,64 @@
+@@ -10815,14 +13682,68 @@
              "Accept": "application/sparql-results+json",
          },
      )
@@ -15146,6 +15138,10 @@
      """GET /api/v1/preferences/derived -- derived affinities ("What you like")
 +    from the derived named graph; see _api_preferences_derived_core. An empty
 +    answer also carries ``still_learning`` (see _still_learning_note)."""
++    if os.environ.get("OSTLER_DERIVED_PREFERENCES_ENABLED", "").lower() in {"0", "false", "no"}:
++        return {"generated_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
++                "items": [], "degraded": False, "disabled": True,
++                "disabled_reason": "Derived preferences are disabled in this release."}
 +    result = _api_preferences_derived_core(limit=limit, min_confidence=min_confidence, tier=tier,
 +                                           destination=destination)
 +    if not result.get("items"):
@@ -15159,7 +15155,7 @@
      from the derived named graph, built through the CM019 producer builder
      (vendored verbatim in derived_preferences.py beside this file).
  
-@@ -10847,8 +13764,165 @@
+@@ -10847,8 +13768,165 @@
      reader = _dp.DerivedGraphReader(_sparql_select_unscoped, destination=destination)
      return _dp.build_derived_preferences_response(
          reader, USER_ID, limit=limit, min_confidence=min_confidence, tier=tier)
@@ -15325,7 +15321,7 @@
  def _is_loopback_client(client_address):
      """True when the HTTP peer is this Mac's loopback (127.0.0.0/8 or ::1)."""
      import ipaddress
-@@ -10861,7 +13935,7 @@
+@@ -10861,7 +13939,7 @@
  
  class Handler(BaseHTTPRequestHandler):
      # Destination of the current request (Archie, 2026-11-17). Undeclared or
@@ -15334,7 +15330,7 @@
      _destination = pwg_privacy.DEFAULT_DESTINATION
  
      def log_message(self, format, *args):
-@@ -10886,6 +13960,10 @@
+@@ -10886,6 +13964,10 @@
          if dest == pwg_privacy.OWNER_LOCAL and not _is_loopback_client(self.client_address):
              dest = pwg_privacy.DEFAULT_DESTINATION
          self._destination = dest
@@ -15345,7 +15341,7 @@
  
      # ── Security guards (v1.0.10 lockdown) ───────────────────────────────
      def _send_guard_error(self, code, message):
-@@ -10998,6 +14076,7 @@
+@@ -10998,6 +14080,7 @@
              self.send_header("Access-Control-Allow-Origin", origin)
              self.send_header("Vary", "Origin")
  
@@ -15353,7 +15349,7 @@
      def do_OPTIONS(self):
          # Preflight support for the hydration route (browsers may send it
          # if a custom header ever creeps into the fetch). Other paths get
-@@ -11042,6 +14121,7 @@
+@@ -11042,6 +14125,7 @@
      def _is_post_only_path(cls, path):
          return path in cls._POST_ONLY_PATHS or bool(cls._FORGET_PATH_RE.match(path))
  
@@ -15361,7 +15357,7 @@
      def do_GET(self):
          parsed = urlparse(self.path)
          if parsed.path in self._VERSIONED_TO_LEGACY:
-@@ -11106,8 +14186,8 @@
+@@ -11106,8 +14190,8 @@
              if parsed.path == "/calendar/today":
                  days = 1
  
@@ -15372,7 +15368,7 @@
              self.send_header("Content-Type", "application/json")
              self.end_headers()
              self.wfile.write(json.dumps(result, indent=2).encode())
-@@ -11116,12 +14196,23 @@
+@@ -11116,12 +14200,23 @@
          if parsed.path == "/people":
              params = parse_qs(parsed.query)
              sort = params.get("sort", [None])[0]
@@ -15397,7 +15393,7 @@
              self.send_header("Content-Type", "application/json")
              self.end_headers()
              self.wfile.write(json.dumps(result, indent=2).encode())
-@@ -11283,19 +14374,33 @@
+@@ -11283,19 +14378,33 @@
                  self.wfile.write(json.dumps(err).encode())
                  return
              try:
@@ -15433,7 +15429,7 @@
          if parsed.path == "/api/v1/suggestions":
              try:
                  result = api_suggestions()
-@@ -11345,6 +14450,11 @@
+@@ -11345,6 +14454,11 @@
                  past_days, err = _safe_int(params, "past_days", 730)
              if not err:
                  limit, err = _safe_int(params, "limit", 200)
@@ -15445,7 +15441,7 @@
              if err:
                  self.send_response(400)
                  self.send_header("Content-Type", "application/json")
-@@ -11355,10 +14465,15 @@
+@@ -11355,10 +14469,15 @@
                  outbound = (params.get("outbound") or [""])[0].strip().lower() in (
                      "1", "true", "yes")
                  result = api_timeline(days=days, past_days=past_days,
@@ -15463,7 +15459,7 @@
                            "degraded": True, "reason": str(exc), "error": str(exc)}
              self.send_response(200)
              self.send_header("Content-Type", "application/json")
-@@ -11463,14 +14578,6 @@
+@@ -11463,14 +14582,6 @@
              self.wfile.write(json.dumps(result, indent=2).encode())
              return
  
@@ -15478,7 +15474,7 @@
          if parsed.path == "/api/v1/memory":
              try:
                  result = api_memory_list(destination=self._destination)
-@@ -11613,7 +14720,8 @@
+@@ -11613,7 +14724,8 @@
              query = params.get("q", [None])[0]
              try:
                  result, status = decisions_list(
@@ -15488,7 +15484,7 @@
                  )
              except Exception as exc:
                  result, status = {
-@@ -11664,7 +14772,8 @@
+@@ -11664,7 +14776,8 @@
                  return
              query = params.get("q", [None])[0]
              try:
@@ -15498,7 +15494,7 @@
              except Exception as exc:
                  result, status = {
                      "topics": [], "count": 0, "degraded": True,
-@@ -11709,7 +14818,7 @@
+@@ -11709,7 +14822,7 @@
          # GET /api/v1/reply-debt?limit=N&threshold_hours=F&lookback_days=N&include_group=0|1
          # The daily-brief headline: "you owe a reply to N people". Read-only;
          # degrades to {count:0, debts:[], degraded:true} when the CM048
@@ -15507,7 +15503,7 @@
          # rather than going red. (CM048 reply-debt detector, JTBD#1.)
          if parsed.path == "/api/v1/reply-debt":
              params = parse_qs(parsed.query)
-@@ -11745,6 +14854,31 @@
+@@ -11745,6 +14858,31 @@
                      "reason": f"reply_debt_failed: {str(exc)[:200]}",
                  }, 200
              self.send_response(status)
@@ -15539,7 +15535,7 @@
              self.send_header("Content-Type", "application/json")
              self.end_headers()
              self.wfile.write(json.dumps(result, indent=2).encode())
-@@ -11872,11 +15006,15 @@
+@@ -11872,11 +15010,15 @@
              domain = domain_vals[0].strip() if domain_vals else None
              polarity_vals = params.get("polarity") or []
              polarity = polarity_vals[0].strip() if polarity_vals else None
@@ -15556,7 +15552,7 @@
                      polarity=polarity or None,
                  )
              except Exception as exc:
-@@ -11886,7 +15024,25 @@
+@@ -11886,7 +15028,25 @@
                      "degraded": True,
                      "reason": str(exc)[:200],
                  }
@@ -15583,7 +15579,7 @@
              self.send_header("Content-Type", "application/json")
              self.end_headers()
              self.wfile.write(json.dumps(result, indent=2).encode())
-@@ -11923,6 +15079,8 @@
+@@ -11923,6 +15083,8 @@
              "/email?q=is:unread": "Gmail query (default: unread)",
              "/api/v1/email/recent?hours=24&limit=20": "Recent emails (subject + snippet only)",
              "/api/v1/suggestions": "Composite: birthdays + stale contacts + recent meetings",
@@ -15592,7 +15588,7 @@
              "/api/v1/timeline?days=7": "Merged calendar + meetings timeline",
              "/api/v1/contacts/diff": "Tidy Contacts report (read-only hygiene findings)",
              "/api/v1/meeting/upcoming?within_minutes=120": "Enriched pre-meeting briefs for events starting within the window",
-@@ -11944,6 +15102,7 @@
+@@ -11944,6 +15106,7 @@
              "/health": "Health check (pass ?detailed=1 for dependency checks)",
          }}).encode())
  
@@ -15600,7 +15596,7 @@
      def do_POST(self):
          parsed = urlparse(self.path)
          self._declare_destination(parsed)
-@@ -11973,10 +15132,53 @@
+@@ -11973,10 +15136,53 @@
                  self.end_headers()
                  self.wfile.write(json.dumps({"error": "Body too large (max 65536 bytes)"}).encode())
                  return
@@ -15655,7 +15651,7 @@
              self.send_response(status)
              self.send_header("Content-Type", "application/json")
              self.end_headers()
-@@ -12027,6 +15229,21 @@
+@@ -12027,6 +15233,21 @@
              self.wfile.write(json.dumps({"error": f"Body read failed: {exc}"}).encode())
              return
  
@@ -15677,7 +15673,7 @@
          # Route: POST /api/v1/people/{slug}/suppress-suggestions
          # Owner-settable do-not-suggest flag ("mark as deceased" / "stop
          # suggesting"). Body: {"suppressed": bool, "reason": str}.
-@@ -12110,6 +15327,22 @@
+@@ -12110,6 +15331,22 @@
              self.wfile.write(json.dumps(result, indent=2).encode())
              return
  
@@ -15700,7 +15696,7 @@
          # Live browsing capture from the Safari / Chrome extension
          # (HR015 #180). Behind the Doctor proxy's paired-bearer wall
          # (proxy.py DEFAULT_PROXY_PATHS includes /api/safari/ingest).
-@@ -12173,28 +15406,6 @@
+@@ -12173,28 +15410,6 @@
              self.wfile.write(json.dumps(result, indent=2).encode())
              return
  
@@ -15729,7 +15725,7 @@
          # Memory tab correction: POST /api/v1/memory/correct/{fact_id}.
          # Body is {"newValue": "..."} or {"forget": true}. The fact_id
          # is the URI suffix (or the full URI) returned by
-@@ -12276,9 +15487,12 @@
+@@ -12276,9 +15491,12 @@
      # 100.x private IP; setting OSTLER_API_BIND="0.0.0.0" enables direct
      # LAN exposure for dev or for users who don't want Tailscale.
      BIND_HOST = os.environ.get("OSTLER_API_BIND", "127.0.0.1")
@@ -15743,7 +15739,7 @@
      # Service-token auth posture (v1.0.10 lockdown). Loud so a missing token
      # is never silent: without it, every non-public endpoint fails closed
      # (401). There is no environment escape hatch.
-@@ -12307,15 +15521,48 @@
+@@ -12307,15 +15525,48 @@
              file=sys.stderr,
              flush=True,
          )

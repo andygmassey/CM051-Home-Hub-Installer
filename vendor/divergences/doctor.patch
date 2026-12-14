@@ -1636,6 +1636,43 @@
 +        <div class="section-title">{_html_escape(WHATSAPP_KEEPALIVE_SECTION_TITLE)}</div>
 +        <div class="status-grid">{tile}</div>
      </div>"""
+--- a/agent/derived_preferences_status.py
++++ b/agent/derived_preferences_status.py
+@@ -27,6 +27,8 @@
+ States, each distinct, none folded into another:
+ 
+ * ``not_scheduled``  no agent. The page will stay empty for ever.
++* ``disabled``       this release does not offer derived preferences. The
++                     installer records it explicitly, including after an upgrade.
+ * ``not_run``        scheduled, no record yet (the first pass is up to one
+                      interval after install).
+ * ``written``        ran and wrote N preferences.
+@@ -153,7 +155,7 @@
+     outcome = str(rec.get("outcome") or "")
+     out["status"] = outcome if outcome in {
+         "written", "empty", "not_written", "cannot_start", "failed",
+-        "deferred", "yielded", "in_progress"} else "unreadable"
++        "deferred", "yielded", "in_progress", "disabled"} else "unreadable"
+     if out["status"] == "failed":
+         out["status"] = "not_written"
+     if out["status"] == "in_progress" and pass_is_stale(rec):
+@@ -168,7 +170,7 @@
+             _num_or(prog.get("readers_done")), _num_or(prog.get("readers_total")))
+     c = rec.get("consecutive")
+     out["consecutive"] = int(c) if isinstance(c, int) and not isinstance(c, bool) else None
+-    if not out["scheduled"]:
++    if not out["scheduled"] and out["status"] != "disabled":
+         # A record from an earlier install with no agent now: nothing will
+         # refresh it, so "up to date" would be a lie. Keep its count and time.
+         out["status"] = "not_scheduled"
+@@ -188,6 +190,7 @@
+     "in_progress": "still learning",
+     "stale": "last preferences pass did not finish",
+     "unreadable": "record unreadable",
++    "disabled": "disabled in this release",
+ }
+ _COLOUR = {
+     "written": "#2C4A2C",
 --- a/agent/diagnostic_copy.py
 +++ b/agent/diagnostic_copy.py
 @@ -155,6 +155,259 @@
