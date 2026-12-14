@@ -101,7 +101,7 @@ STUBEOF
 
 run_import() {  # $1 = ostler-import file
     cp "$1" "$BOX/ostler-import"; chmod +x "$BOX/ostler-import"
-    HOME="$H" PATH="$STUB:$PATH" "$BOX/ostler-import" "$BOX/exports" --user-name "Jane Doe" --user-id jane >"$BOX/import.log" 2>&1
+    HOME="$H" PATH="$STUB:$PATH" OSTLER_DERIVED_PREFERENCES_ENABLED=1 "$BOX/ostler-import" "$BOX/exports" --user-name "Jane Doe" --user-id jane >"$BOX/import.log" 2>&1
 }
 
 wait_for() {  # $1 = file to have >0 interests, up to 20s

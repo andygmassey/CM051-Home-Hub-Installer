@@ -2501,3 +2501,16 @@ The meeting-page subquery alone did not bound the privacy work: `_pr.optional_le
 Proof: `tests/test_vendored_timeline_outbound_l3.py` is 17/17 on real rdflib plus deterministic three-read scoping controls. The new scoping control goes red with an AssertionError against the pre-repair query. The canned attendee-less fixture now names its page, attendee and detail reads explicitly; an empty page stops after one read.
 
 Divergence record: regenerated with `scripts/regenerate_divergence_patch.sh cm041/assistant_api --write` against an isolated source checkout at the exact pin. The dry run and write both exited 0. The tool verified that source at the pin plus the new patch reconstructs every vendored byte; it changed no shipped bytes. This entry records why the new timeline divergence exists.
+
+
+## v1.0.137 derived preferences disabled state (2026-12-14)
+
+Tree: `cm041/assistant_api`. Upstream CM041 #317 is MERGED as `89fd5b3323acca24d75f863cd35fdbdb921aa727`, from reviewed head `ab3209a93e9de2f7ff34ea564aeacc7970f289a9`.
+
+`api_preferences_derived` now returns before the producer when `OSTLER_DERIVED_PREFERENCES_ENABLED` is explicitly false: `items=[]`, `degraded=false`, `disabled=true`, a plain disabled reason, and no still-learning claim in the CM051 wrapper. The enabled path keeps the existing producer and still-learning behaviour. The CM051 installer sets the flag to 0 for this release.
+
+This is a surgical sync of the upstream early-return hunk onto the CM051-divergent wrapper, not a wholesale copy of the upstream function. The existing destination forwarding and `_api_preferences_derived_core` split are preserved.
+
+Tests: `vendor/cm041/assistant_api/tests/test_derived_disabled.py` proves disabled mode makes zero store reads and default mode uses the producer. The vendored test additionally asserts no still_learning key. Both pass locally. The graph suites requiring pyoxigraph are CANNOT-RUN locally because that dependency is absent, not claimed as passing.
+
+Divergence patch: regeneration was attempted and REFUSED because it would fold unrelated upstream commits into the existing pin. No unrelated re-pin or patch hand edit was made. This entry is the divergence record, using the tree's existing unrecorded_divergence mechanism. Retire by re-grafting and re-pinning when the unrelated upstream changes are deliberately reviewed.

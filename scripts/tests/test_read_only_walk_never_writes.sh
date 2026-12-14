@@ -50,6 +50,7 @@ WRITERS="grounding preference conversation usage wiki_wait"
 _stage() {   # $1 = tree name under $WORK -> prints its path
     local t="${WORK}/$1"
     cp -R "$SRC" "$t"
+    cp "$SRC/../bounded_step.sh" "${WORK}/bounded_step.sh"
     rm -f "$t"/probes/*.sh
 
     cat > "$t/probes/stub_pass.sh" <<'EOF'

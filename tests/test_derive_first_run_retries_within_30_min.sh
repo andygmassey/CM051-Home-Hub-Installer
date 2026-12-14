@@ -56,7 +56,7 @@ bad() { FAIL=$((FAIL + 1)); [ "${QUIET:-0}" = 1 ] || echo "  FAIL $*"; }
 new_box() { # agentfile name -> H O W
     H="${SANDBOX}/$2"; O="${H}/.ostler"; mkdir -p "$O/logs"
     (
-        export HOME="$H" PATH="${BIN}:${PATH}"
+        export HOME="$H" PATH="${BIN}:${PATH}"; export OSTLER_DERIVED_PREFERENCES_ENABLED=1
         OSTLER_DIR="$O"; LOGS_DIR="${O}/logs"
         ok() { :; }; warn() { :; }; info() { :; }; _ks_bounded() { :; }
         . "$1"; _install_derive_preferences_agent
@@ -114,7 +114,7 @@ scenario() { # agentfile tag
     [ "$(runs)" = 7 ] && [ ! -f "${O}/state/derive-preferences.kick" ] && ok "7 kick bypasses once and is consumed" || bad "7 kick: runs=$(runs)"
     # 8 survives reboot / upgrade (installer re-run keeps state)
     new_box "$A" "${T}-c"; tick
-    ( export HOME="$H" PATH="${BIN}:${PATH}"; OSTLER_DIR="$O"; LOGS_DIR="${O}/logs"
+    ( export HOME="$H" PATH="${BIN}:${PATH}"; export OSTLER_DERIVED_PREFERENCES_ENABLED=1; OSTLER_DIR="$O"; LOGS_DIR="${O}/logs"
       ok() { :; }; warn() { :; }; info() { :; }; _ks_bounded() { :; }; . "$A"; _install_derive_preferences_agent ) >/dev/null 2>&1
     tick; expect_runs 1 "8 after the installer re-ran (upgrade) the cadence state still gates"
 }

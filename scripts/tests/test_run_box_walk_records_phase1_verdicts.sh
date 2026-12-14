@@ -20,6 +20,7 @@ ok()  { printf '  ok    %s\n' "$*"; }
 _stage() {   # $1 = tree name; copies the runner + lib, replaces probes/ with stubs
     local t="${WORK}/$1"
     cp -R "$SRC" "$t"
+    cp "$SRC/../bounded_step.sh" "${WORK}/bounded_step.sh"
     rm -f "$t"/probes/*.sh
     _stub "$t" stub_pass 0  1 "PASS -- fine"
     _stub "$t" stub_fail 1  1 "FAIL -- known-bad"

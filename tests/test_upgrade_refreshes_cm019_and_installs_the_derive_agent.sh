@@ -79,6 +79,7 @@ STUB
     } > "${w}/fns.sh" || return 2
     (
         export HOME="$home" PATH="${bin}:${PATH}"
+        export OSTLER_DERIVED_PREFERENCES_ENABLED=1
         _UPG_OSTLER_DIR="${home}/.ostler"; _UPG_LOGS_DIR="${_UPG_OSTLER_DIR}/logs"
         _UPG_LA_DIR="${home}/Library/LaunchAgents"; _UPG_DOMAIN="gui/$(id -u)"
         _UPG_PAYLOAD="$payload"; OSTLER_UPGRADE_LOG_PATH="${w}/upgrade.log"

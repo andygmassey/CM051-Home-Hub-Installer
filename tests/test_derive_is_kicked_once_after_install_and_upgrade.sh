@@ -56,6 +56,7 @@ STUB
     chmod +x "${bin}/launchctl"
     (
         export HOME="$home" PATH="${bin}:${PATH}"
+        export OSTLER_DERIVED_PREFERENCES_ENABLED=1
         OSTLER_DIR="${home}/.ostler"; LOGS_DIR="${OSTLER_DIR}/logs"
         mkdir -p "$OSTLER_DIR" "$LOGS_DIR"
         ok() { :; }; warn() { :; }; info() { :; }
