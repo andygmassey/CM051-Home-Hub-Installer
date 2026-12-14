@@ -300,7 +300,7 @@ def test_interest_profile_fixture_is_the_one_the_owner_suite_uses():
 
 
 def test_disabled_release_is_honest_and_does_not_call_the_route(monkeypatch):
-    gen = _load(_SCRIPT)
+    gen = _load(_SCRIPT, "gen_disabled")
     monkeypatch.setenv("OSTLER_DERIVED_PREFERENCES_ENABLED", "0")
     monkeypatch.setattr(gen, "_profile_preferences_lines", lambda: [])
 
