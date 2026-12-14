@@ -18,7 +18,7 @@ turn.
 | Upstream path | `scripts/generate_pwg_context.py` |
 | Original vendor commit | `f441f09f` (feat(assistant): inject personal-graph CONTEXT.md digest + lookup guidance) |
 | Original SHA-256 | `58d0c5e31d899ad994fb9413bd8d6d511d27433c84acaf01cff7119b2254a613` (pre-graft, historical) |
-| Current SHA-256 | `7be6355bd24c9cad9e60201d19f1c1c24c46d5d663b24d34b08eae628c4d251d` (walk 134E: About-you family gate is structural, untagged kin arm start-anchored, location arm word-bounded; recomputed on the merged file. Earlier: item 15 declared destination per model route, item 16 oa parity rules) |
+| Current SHA-256 | `3175afc1e5297d168e15e0556f30dd42781ae25f09d1d1ec4e25e8ad19a0f2ff` (v1.0.137: the disabled digest says so without reading the derived route. Earlier: walk 134E About-you gates and model-route destination) |
 | Vendored | 2026-06-02 (v1.0.1 launch-blocker #608) |
 | Diverged | 2026-06-28 (calendar-owner attribution, BATCH1 #3) |
 | Last divergence | 2026-11-19, walk 134E (item 16, About-you gate). Before: 2026-11-02 (size cap trims lines not blocks and keeps Preferences, walk 121, item 14). Earlier: item 13 (2026-10-31, derived preferences) and item 11 (2026-10-18) and the owner brief (item 12). NOT upstream. |
@@ -235,8 +235,11 @@ the kind of blanket claim that goes stale one item at a time:
    (`_SECTION_NOTES`), and does not move the exit code; a refused read is
    recorded by `_get_json` and reads COULD NOT BE READ. Guarded by
    `context-refresh/tests/test_digest_reads_derived_preferences.py` (payload
-   built by the vendored producer, RED pinned to the trial-tree SHA). A
-   re-vendor from upstream drops it.
+   built by the vendored producer, RED pinned to the trial-tree SHA). For
+   v1.0.137 the installer sets `OSTLER_DERIVED_PREFERENCES_ENABLED=0`; this
+   copy then says "disabled in this release" without reading the derived route.
+   `tests/test_derive_preferences_is_scheduled.sh` proves that no-read control.
+   A re-vendor from upstream drops this graft.
 
 14. **The size cap trims lines, and Preferences outlives Channel style**
    (2026-11-02, walk 121). NOT upstream. Over the cap the digest dropped whole

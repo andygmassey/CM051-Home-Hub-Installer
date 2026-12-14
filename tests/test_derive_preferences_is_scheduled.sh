@@ -222,7 +222,9 @@ PYEND
 ok "disabled release records itself and leaves no derive plist"
 
 echo "F: the assistant, API and digest all receive the disabled state"
-python3 - "$INSTALL_SH" "$REPO_ROOT/context-refresh/launchd/com.creativemachines.ostler.context-refresh.plist" <<'PYEND' || bad "a consumer is missing the disabled-state wiring"
+python3 - "$INSTALL_SH" "$REPO_ROOT/context-refresh/launchd/com.creativemachines.ostler.context-refresh.plist" "$REPO_ROOT/context-refresh/bin/generate_pwg_context.py" <<'PYEND' || bad "a consumer is missing the disabled-state wiring"
+import importlib.util
+import os
 import pathlib
 import sys
 install = pathlib.Path(sys.argv[1]).read_text()
@@ -231,8 +233,17 @@ assert 'echo "[pwg_derived_preferences]"\n    echo "enabled = false"' in install
 ical = install.split('cat > "$ICAL_PLIST" <<', 1)[1].split("\nICALPLISTEOF", 1)[0]
 assert "<key>OSTLER_DERIVED_PREFERENCES_ENABLED</key>" in ical
 assert "<key>OSTLER_DERIVED_PREFERENCES_ENABLED</key>" in context
+spec = importlib.util.spec_from_file_location("disabled_digest", sys.argv[3])
+digest = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(digest)
+os.environ["OSTLER_DERIVED_PREFERENCES_ENABLED"] = "0"
+def forbidden_derived_read():
+    raise AssertionError("disabled digest called the derived route")
+digest._derived_preferences = forbidden_derived_read
+digest._profile_preferences_lines = lambda: []
+assert digest._preferences_section() == ["- Derived preferences: disabled in this release."]
 PYEND
-ok "assistant config, API plist and digest plist carry disabled"
+ok "assistant config, API plist and digest plist carry disabled; the digest says so without a derived read"
 
 echo
 echo "${PASS} passed, ${FAIL} failed"

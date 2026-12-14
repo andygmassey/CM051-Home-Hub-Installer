@@ -109,6 +109,7 @@ new_box() { # name -> sets H (home), W (wrapper), O (OSTLER_DIR)
     mkdir -p "$O/logs" "${H}/.ostler/lib"
     (
         export HOME="$H" PATH="${BIN}:${PATH}"
+        export OSTLER_DERIVED_PREFERENCES_ENABLED=1
         OSTLER_DIR="$O"; LOGS_DIR="${O}/logs"
         ok() { :; }; warn() { :; }; info() { :; }
         # shellcheck source=/dev/null
