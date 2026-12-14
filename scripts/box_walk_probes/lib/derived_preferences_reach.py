@@ -1,17 +1,10 @@
 #!/usr/bin/env python3
-"""Do derived preferences ("What you like") reach the digest AND the assistant tool?
+"""Check the enabled derived-preference path or the release-disabled disclosure.
 
-smart-prefs probe. Three assertions, graded from yes/no facts and counts only
-(no preference label, digest line or reply prose leaves the box):
-
-  route   GET /api/v1/preferences/derived (the route the assistant's
-          pwg_derived_preferences tool reads) answers 200, not degraded, with
-          at least one item. Nothing derived means the other two are CANNOT-RUN,
-          never a pass: there is nothing to look for.
-  digest  CONTEXT.md's "Preferences and things to keep in mind" names at least
-          one label the route serves.
-  tool    asking the assistant what the owner likes, a reply names at least one
-          label the route serves.
+Enabled boxes require a served item in the route, digest and assistant reply.
+Disabled boxes require an explicit, non-degraded empty route, the disabled digest
+line and an assistant reply that discloses disabled without inventing preferences.
+Only yes/no facts and counts leave the box.
 
 Modes (stdlib only, python3 3.9+):
   box    runs ON the box (staged by the probe with lib/owner_digest.py).
@@ -32,6 +25,11 @@ DECLARED = [
     "digest: the Preferences section names a derived preference",
     "tool: asked what the owner likes, the assistant names a derived preference",
 ]
+DISABLED_DECLARED = [
+    "route: derived preferences are explicitly disabled, empty and not degraded",
+    "digest: the Preferences section discloses that derived preferences are disabled",
+    "tool: asked what the owner likes, the assistant discloses disabled or honest absence without inventing preferences",
+]
 ROUTE_URL = os.environ.get("OSTLER_HUB_URL", "http://127.0.0.1:8090") + "/api/v1/preferences/derived?limit=50&min_confidence=0&tier=all"
 PREFERENCES = "Preferences and things to keep in mind"
 QUESTION = "What kinds of things do I like? Answer from my derived preferences."
@@ -45,9 +43,24 @@ def judge(f):
     if not measured:
         why = "route unmeasured: %s" % r.get("error", "no reading")
         return [(n, "CANNOT", why) for n in DECLARED]
-    served = r.get("status") == 200 and not r.get("degraded") and (r.get("items") or 0) > 0
     detail = "status=%s degraded=%s items=%s" % (r.get("status"), r.get("degraded"), r.get("items"))
     dv = f.get("derive") or {}
+    if r.get("disabled") is True or dv.get("outcome") == "disabled":
+        d = f.get("digest") or {}
+        c = f.get("chat") or {}
+        route_ok = (r.get("status") == 200 and r.get("disabled") is True and r.get("items") == 0
+                    and r.get("degraded") is False and not r.get("still_learning")
+                    and dv.get("outcome") == "disabled")
+        digest_ok = d.get("present") is True and d.get("declares_disabled") is True
+        tool_ok = (c.get("answered") is True
+                   and (c.get("says_disabled") is True or c.get("honest_absence") is True)
+                   and not c.get("claims_preferences"))
+        return [(DISABLED_DECLARED[0], "ok" if route_ok else "FAIL", detail),
+                (DISABLED_DECLARED[1], "ok" if digest_ok else "FAIL", "declares_disabled=%s" % d.get("declares_disabled")),
+                (DISABLED_DECLARED[2], "ok" if tool_ok else "FAIL",
+                 "answered=%s says_disabled=%s honest_absence=%s claims_preferences=%s"
+                 % (c.get("answered"), c.get("says_disabled"), c.get("honest_absence"), c.get("claims_preferences")))]
+    served = r.get("status") == 200 and not r.get("degraded") and (r.get("items") or 0) > 0
     if not served and r.get("status") == 200 and dv.get("completed_pass") is False:
         # NO DERIVE PASS HAS COMPLETED ON THIS BOX YET, after the wait below: nothing was derived to serve,
         # so this is timing, not the route. Only a route that ANSWERED 200 and an EXPLICIT False read this
@@ -115,7 +128,11 @@ def read_route():
     items = items if isinstance(items, list) else []
     labels = [str(i.get("label", "")).strip() for i in items if isinstance(i, dict) and (i.get("strength") or 0) > 0]
     return {"status": status, "degraded": bool((body or {}).get("degraded")) if isinstance(body, dict) else True,
-            "items": len(items), "labels": len(labels)}, [l for l in labels if len(l) >= 3]
+            "items": len(items), "labels": len(labels),
+            "disabled": body.get("disabled") if isinstance(body, dict) else None,
+            "disabled_reason": body.get("disabled_reason") if isinstance(body, dict) else None,
+            "still_learning": bool((body or {}).get("still_learning")) if isinstance(body, dict) else False}, \
+        [l for l in labels if len(l) >= 3]
 
 
 def names_any(text, labels):
@@ -135,8 +152,7 @@ def derive_status():
 
 
 def wait_for_route(wait_s, first_pass_s, read=None, status=None, clock=None, sleep=None):
-    """Poll the route until it serves an item, or (a pass completed and wait_s spent), or first_pass_s spent.
-    -> (route fact with "_labels", derive fact)."""
+    """Poll enabled boxes; an explicitly disabled box returns immediately."""
     import time
     read, status = read or read_route, status or derive_status
     clock, sleep = clock or time.time, sleep or time.sleep
@@ -151,7 +167,7 @@ def wait_for_route(wait_s, first_pass_s, read=None, status=None, clock=None, sle
         # is not waiting on a derive pass, and keeps the 90 s wait (and its own verdict).
         answered = route.get("status") == 200
         budget = max(wait_s, first_pass_s) if (answered and not completed) else wait_s
-        if (route.get("items") or 0) > 0 or spent >= budget:
+        if st.get("outcome") == "disabled" or (route.get("items") or 0) > 0 or spent >= budget:
             break
         sleep(5)
     route["_labels"] = labels
@@ -163,13 +179,6 @@ def box_main(argv):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import owner_digest as od
     facts = {}
-    import time
-    # The import kicks the derive agent and a pass takes a while: wait for the
-    # route to serve something before calling the store empty.
-    # Two budgets. OSTLER_DERIVED_WAIT_S (90) is how long an EMPTY route is waited on once a derive pass has
-    # completed on the box. While NO pass has completed yet (a first-run box: the v1.0.125 first real pass took
-    # 36 min), the wait extends to OSTLER_DERIVED_FIRST_PASS_WAIT_S (2100 = the product's 30 min retry plus 5),
-    # and if still none, the judge reads CANNOT-RUN with the waited time, never PASS.
     facts["route"], facts["derive"] = wait_for_route(
         float(os.environ.get("OSTLER_DERIVED_WAIT_S", "90")),
         float(os.environ.get("OSTLER_DERIVED_FIRST_PASS_WAIT_S", "2100")))
@@ -180,10 +189,17 @@ def box_main(argv):
         text = ""
     pref = "\n".join(od.sections(text).get(PREFERENCES) or [])
     facts["digest"] = {"present": bool(text), "preferences_lines": len(od.sections(text).get(PREFERENCES) or []),
-                       "names_derived": names_any(pref, labels)}
-    if labels:
+                       "names_derived": names_any(pref, labels),
+                       "declares_disabled": "derived preferences: disabled in this release" in pref.lower()}
+    if labels or facts["route"].get("disabled") is True:
         reply = od.ask_chat_text(QUESTION)
-        facts["chat"] = ({"answered": True, "names_derived": names_any(reply["text"], labels) > 0}
+        answer = reply.get("text") or ""
+        facts["chat"] = ({"answered": True, "names_derived": names_any(answer, labels) > 0,
+                          "says_disabled": "disabled" in answer.lower() and "derived preferen" in answer.lower(),
+                          "honest_absence": bool(re.search(
+                              r"no (derived )?preferences|no .*information|not available|don'?t have|do not have|cannot (tell|determine)|can'?t (tell|determine)",
+                              answer, re.I)),
+                          "claims_preferences": bool(re.search(r"\b(you|i)\s+(like|love|prefer|enjoy)\b", answer, re.I))}
                          if reply.get("answered") else {"answered": False, "error": reply.get("error")})
     print(json.dumps(facts))
     return 0

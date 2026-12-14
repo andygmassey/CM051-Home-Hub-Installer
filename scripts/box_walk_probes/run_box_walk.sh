@@ -513,7 +513,8 @@ fi
 # owner's own like (the control) and ANOTHER person's like. Without this step
 # they would read whatever the box happened to hold. lib/smart_prefs_seed.sh
 # writes it, reads it back out of the stores, kicks the derive agent and waits
-# for a pass; a seed that fails leaves the probes at CANNOT-RUN naming why.
+# for a pass; a disabled box skips those writes and proves its disclosure instead.
+# A seed that fails leaves the enabled-path probes at CANNOT-RUN naming why.
 . "$HERE/lib/smart_prefs_seed.sh"
 if [ "$READ_ONLY" -eq 0 ]; then
     # Flush left: see the grounding seed's comment above this same shape.
