@@ -1570,6 +1570,8 @@ def _preferences_section() -> list[str]:
     derived route is said out loud: inline when the section has other content,
     otherwise on this section's gap line, never as an empty list.
     """
+    if os.environ.get("OSTLER_DERIVED_PREFERENCES_ENABLED", "").lower() in {"0", "false", "no"}:
+        return ["- Derived preferences: disabled in this release."] + _profile_preferences_lines()
     likes, dislikes, could_not_check = _derived_preferences()
     derived: list[str] = []
     if likes:

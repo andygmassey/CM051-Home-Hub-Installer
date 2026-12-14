@@ -367,6 +367,17 @@ _install_derive_preferences_agent() {
     local cm019_dir="${OSTLER_DIR}/services/cm019"
     local derive_user="${USER_ID_ARG:-${OSTLER_USER:-ostler}}"
 
+    if [[ "${OSTLER_DERIVED_PREFERENCES_ENABLED:-0}" == "0" ]]; then
+        launchctl bootout "gui/$(id -u)/${label}" 2>/dev/null || true
+        rm -f "$plist"
+        mkdir -p "${OSTLER_DIR}/state" 2>/dev/null || true
+        local _disabled_at="${OSTLER_CURRENT_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+        printf '{"schema":1,"outcome":"disabled","writer":"installer","last_run_at":null,"reason":"Derived preferences are disabled in this release.","disabled_at":"%s"}\n' \
+            "$_disabled_at" > "${OSTLER_DIR}/state/derived-preferences.json.tmp" \
+            && mv -f "${OSTLER_DIR}/state/derived-preferences.json.tmp" "${OSTLER_DIR}/state/derived-preferences.json"
+        return 0
+    fi
+
     mkdir -p "${OSTLER_DIR}/bin" "${HOME}/Library/LaunchAgents" 2>/dev/null || true
 
     # Single-quoted heredoc: nothing expands at install time; the wrapper
@@ -1397,6 +1408,10 @@ if [[ "${OSTLER_UPGRADE_MODE:-0}" == "1" || "${OSTLER_UPGRADE_ROLLBACK:-0}" == "
         MSG_OK_DERIVE_AGENT_LOADED="${MSG_OK_DERIVE_AGENT_LOADED:-derive agent loaded}"
         MSG_WARN_DERIVE_AGENT_LOAD_FAILED="${MSG_WARN_DERIVE_AGENT_LOAD_FAILED:-ERROR: derive agent could not be loaded}"
         _install_derive_preferences_agent
+        if [[ "${OSTLER_DERIVED_PREFERENCES_ENABLED:-0}" == "0" ]]; then
+            _upg_log "derived preferences are disabled in this release; no derive agent is scheduled"
+            return 0
+        fi
         if launchctl print "${_UPG_DOMAIN}/com.ostler.derive-preferences" >/dev/null 2>&1; then
             _upg_log "derive agent registered (launchctl print)"
             return 0
@@ -1668,7 +1683,9 @@ if [[ "${OSTLER_UPGRADE_MODE:-0}" == "1" || "${OSTLER_UPGRADE_ROLLBACK:-0}" == "
         # (the agent is RunAtLoad=false) for its derived graph to be rewritten
         # by the new engine. Bounded and absent-label safe: a box whose derive
         # agent was never installed just no-ops. See _ks_bounded.
-        _ks_bounded "${_UPG_DOMAIN}/com.ostler.derive-preferences"
+        if [[ "${OSTLER_DERIVED_PREFERENCES_ENABLED:-0}" != "0" ]]; then
+            _ks_bounded "${_UPG_DOMAIN}/com.ostler.derive-preferences"
+        fi
 
         # THE INVARIANT, UPGRADE PATH. (#595 layer 1)
         # Same function, same moment in the lifecycle: the runtime has just
@@ -19004,6 +19021,10 @@ TOMLPREAMBLE
     # #[serde(default)] at the container, so every other autonomy field
     # (level, auto_approve, ...) keeps the daemon's own default.
     echo
+    echo "[pwg_derived_preferences]"
+    echo "enabled = false"
+
+    echo
     echo "[autonomy]"
     echo 'non_cli_excluded_tools = ["schedule", "cron_update", "cron_run", "cron_runs", "browser", "browser_open", "model_routing_config", "model_switch", "proxy_config", "git_operations", "canvas", "calculator", "content_search", "glob_search", "file_read", "file_edit", "file_write", "shell", "screenshot", "image_info", "backup", "memory_export", "memory_purge", "sessions_send", "sessions_history", "sessions_list", "llm_task", "poll", "reaction", "pushover", "escalate_to_human"]'
 
@@ -25728,7 +25749,9 @@ done
 # the profile exists shows no preferences until 13:00. Wait for the profile to
 # change (bounded; a failed compile still gets its digest at the bound).
 mkdir -p "${OSTLER_DIR}/state" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.after-import" 2>/dev/null && : > "${OSTLER_DIR}/state/derive-preferences.kick" 2>/dev/null || true
-_ks_bounded "gui/$(id -u)/com.ostler.derive-preferences"
+if [[ "${OSTLER_DERIVED_PREFERENCES_ENABLED:-0}" != "0" ]]; then
+    _ks_bounded "gui/$(id -u)/com.ostler.derive-preferences"
+fi
 _efp_lbl="gui/$(id -u)/com.creativemachines.ostler.editor-frontpage"; _efp_prof="${OSTLER_INTEREST_PROFILE:-${OSTLER_DIR}/preferences/interest_profile.json}"; _efp_sum="$(cksum < "$_efp_prof" 2>/dev/null || true)"
 if launchctl print "$_efp_lbl" >/dev/null 2>&1; then
     ( set -m; ( _ks_bounded "$_efp_lbl"; _w=0; while [ "$_w" -lt "${OSTLER_DIGEST_AFTER_COMPILE_WAIT:-900}" ] && [ "$(cksum < "$_efp_prof" 2>/dev/null || true)" = "$_efp_sum" ]; do sleep 2; _w=$((_w+2)); done; sleep 2; _ks_bounded "gui/$(id -u)/com.creativemachines.ostler.context-refresh" ) </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1; fi  # set -m: own process group, so a caller's launchd job exiting cannot reap the wait
@@ -30193,6 +30216,8 @@ if [[ -d "${SCRIPT_DIR}/assistant_api" && -f "${SCRIPT_DIR}/assistant_api/ical-s
     <string>${LOGS_DIR}/ical-server.err</string>
     <key>EnvironmentVariables</key>
     <dict>
+        <key>OSTLER_DERIVED_PREFERENCES_ENABLED</key>
+        <string>0</string>
         <key>OSTLER_API_PORT</key>
         <string>8090</string>
         <key>OSTLER_API_BIND</key>

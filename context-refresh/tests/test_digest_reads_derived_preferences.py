@@ -297,3 +297,15 @@ def test_interest_profile_fixture_is_the_one_the_owner_suite_uses():
     """Control: the 'kept' assertions above read a real interest from the
     shared fixture, not a string this file invented."""
     assert any(i["subject"] == "Trail running" for i in _PREFERENCES["interests"])
+
+
+def test_disabled_release_is_honest_and_does_not_call_the_route(monkeypatch):
+    gen = _load(_SCRIPT)
+    monkeypatch.setenv("OSTLER_DERIVED_PREFERENCES_ENABLED", "0")
+    monkeypatch.setattr(gen, "_profile_preferences_lines", lambda: [])
+
+    def route_must_not_run():
+        raise AssertionError("derived route called while disabled")
+
+    monkeypatch.setattr(gen, "_derived_preferences", route_must_not_run)
+    assert gen._preferences_section() == ["- Derived preferences: disabled in this release."]

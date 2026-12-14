@@ -94,6 +94,7 @@ for f in $FUNCS; do
         || { echo "CANNOT-RUN: could not lift _ks_bounded from $INSTALL_SH"; exit 2; }
     (
         export HOME="$HOME_S" PATH="${BIN_S}:${PATH}"
+        export OSTLER_DERIVED_PREFERENCES_ENABLED=1
         OSTLER_DIR="${HOME_S}/.ostler"
         LOGS_DIR="${OSTLER_DIR}/logs"
         SCRIPT_DIR="${SANDBOX}/payload"
@@ -195,6 +196,43 @@ else
 fi
 [ -f "$RUNNER" ] && ok "the runner module ships: vendor/cm019_preferences/services/enrich/src/derive_runner.py" \
                  || bad "runner module missing from the vendored tree"
+
+echo "E: the release-disabled state removes the schedule and records itself"
+DISABLED_HOME="${SANDBOX}/disabled-home"
+mkdir -p "$DISABLED_HOME"
+(
+    export HOME="$DISABLED_HOME" PATH="${BIN_S}:${PATH}"
+    OSTLER_DIR="${HOME}/.ostler" LOGS_DIR="${OSTLER_DIR}/logs"
+    OSTLER_DERIVED_PREFERENCES_ENABLED=0
+    ok() { :; }; warn() { :; }; info() { :; }
+    . "${SANDBOX}/ks.sh"
+    . "${SANDBOX}/_install_derive_preferences_agent.sh"
+    _install_derive_preferences_agent
+)
+python3 - "$DISABLED_HOME" <<'PYEND' || bad "disabled state did not remove the schedule and record outcome=disabled"
+import json
+import pathlib
+import sys
+home = pathlib.Path(sys.argv[1])
+assert not (home / "Library" / "LaunchAgents" / "com.ostler.derive-preferences.plist").exists()
+record = json.loads((home / ".ostler" / "state" / "derived-preferences.json").read_text())
+assert record["outcome"] == "disabled"
+assert "disabled in this release" in record["reason"]
+PYEND
+ok "disabled release records itself and leaves no derive plist"
+
+echo "F: the assistant, API and digest all receive the disabled state"
+python3 - "$INSTALL_SH" "$REPO_ROOT/context-refresh/launchd/com.creativemachines.ostler.context-refresh.plist" <<'PYEND' || bad "a consumer is missing the disabled-state wiring"
+import pathlib
+import sys
+install = pathlib.Path(sys.argv[1]).read_text()
+context = pathlib.Path(sys.argv[2]).read_text()
+assert 'echo "[pwg_derived_preferences]"\n    echo "enabled = false"' in install
+ical = install.split('cat > "$ICAL_PLIST" <<', 1)[1].split("\nICALPLISTEOF", 1)[0]
+assert "<key>OSTLER_DERIVED_PREFERENCES_ENABLED</key>" in ical
+assert "<key>OSTLER_DERIVED_PREFERENCES_ENABLED</key>" in context
+PYEND
+ok "assistant config, API plist and digest plist carry disabled"
 
 echo
 echo "${PASS} passed, ${FAIL} failed"
