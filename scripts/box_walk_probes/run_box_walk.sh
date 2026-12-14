@@ -944,8 +944,25 @@ for p in $PROBES; do
     printf '\n[%s]\n' "$b"
     _probe_t0=$SECONDS
     swap_bracket_begin "$b"
-    out="$(bash "$p" 2>&1)"
-    rc=$?
+    # Last-resort external bound, independent of every probe's own waits. The
+    # watchdog dump is preserved and converted to an unmeasured row on expiry.
+    _probe_bound="${OSTLER_PROBE_BOUND_S:-9000}"
+    [ "$b" != "people_count_agreement" ] || _probe_bound="${OSTLER_PEOPLE_COUNT_BOUND_S:-$_probe_bound}"
+    _probe_progress="${TMPDIR:-/tmp}/ostler-probe-${b}.$$.progress"
+    if [ ! -f "$HERE/../bounded_step.sh" ]; then
+        out="VERDICT: CANNOT-RUN -- the external probe watchdog is absent at $HERE/../bounded_step.sh"
+        rc="$EX_CANNOT_RUN"
+    else
+        out="$(bash "$HERE/../bounded_step.sh" "$_probe_bound" "$_probe_progress" -- bash "$p" 2>&1)"
+        rc=$?
+        if [ -s "${_probe_progress}.dump" ]; then
+            out="${out}"$'\n'"VERDICT: CANNOT-RUN -- probe exceeded the harness deadline of ${_probe_bound}s; watchdog evidence is ${_probe_progress}.dump"
+            rc="$EX_CANNOT_RUN"
+        fi
+    fi
+    if [ "$rc" -eq 0 ]; then
+        rm -f "$_probe_progress" "${_probe_progress}.pgid" "${_probe_progress}.expired" "${_probe_progress}.dump"
+    fi
     swap_bracket_end "$b"
     printf '%s\n' "$out" | sed 's/^/  /'
     # Seconds this probe took (phase 2). One line per probe, a sorted top 15 below.

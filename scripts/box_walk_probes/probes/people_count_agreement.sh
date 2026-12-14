@@ -721,6 +721,11 @@ _embed_drain_classify() {
     printf 'WAIT'
 }
 
+_count_progress() {
+    [ -n "${STEP_PROGRESS_FILE:-}" ] || return 0
+    printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$STEP_PROGRESS_FILE"
+}
+
 # Sets _DRAIN_RESULT to one of
 #   DRAINED_EMPTY <waited> | DRAINED_BY_RUN <waited> <awaiting> <index_epoch>
 #   EXPIRED <elapsed> <awaiting> <status> <index_epoch> <first_seen> tick=<state> <box_now_epoch>
@@ -730,6 +735,7 @@ _await_embed_drain() {
     _DRAIN_RESULT=""
     local waited=0 elapsed=0 t0="" prev_aw="" vis aw ist iep nowe cls tick label
     label="${OSTLER_INGEST_TICK_LABEL:-com.ostler.fda-rerun}"
+    _count_progress "embed_drain start per_sighting_s=${EMBED_DRAIN_WAIT_S} total_cap_s=${EMBED_DRAIN_TOTAL_WAIT_S}"
     while :; do
         tick="$(_probe_tick_state "$label")"
         _PROBE_TICK_FAKE_CURSOR=$((_PROBE_TICK_FAKE_CURSOR + 1))
@@ -765,8 +771,10 @@ _await_embed_drain() {
                 UNMEASURED)     _DRAIN_RESULT="UNREADABLE the awaiting-embed set could not be measured (the vector points carry no person_uri, or the read answered '${aw:-<empty>}')"; return ;;
             esac
         fi
+        _count_progress "embed_drain elapsed_s=${elapsed} per_sighting_s=${waited} tick=${tick%% *} last_awaiting=${aw:-unread} classifier=${cls:-not-read}"
         if [ "$waited" -ge "$EMBED_DRAIN_WAIT_S" ] || [ "$elapsed" -ge "$EMBED_DRAIN_TOTAL_WAIT_S" ]; then
             _DRAIN_RESULT="EXPIRED ${elapsed} ${aw:--} ${ist:--} ${iep:--} ${t0:--} tick=${tick%% *} ${nowe:--}"
+            _count_progress "embed_drain expired elapsed_s=${elapsed}"
             return
         fi
         [ "$waited" -eq 0 ] && probe_note "embed queue: ${aw:-?} customer-visible graph people have no vector yet (hourly tick: ${tick%% *}); holding the reads until people_index has run or the queue is empty (budget ${EMBED_DRAIN_WAIT_S}s) with total cap ${EMBED_DRAIN_TOTAL_WAIT_S}s"
@@ -781,10 +789,12 @@ _await_embed_drain() {
 # _STABILITY_WINDOW in the caller (run_probe declares them local).
 _await_stable_pair() {
     _prev_pair=""; _runs=0; _stable=0; _swaited=0
+    _count_progress "stable_pair start budget_s=${STABILITY_WAIT_S}"
     while :; do
         oxi="$(count_oxigraph)"
         doc="$(count_doctor)"
         _pair="${oxi}/${doc}"
+        _count_progress "stable_pair elapsed_s=${_swaited} pair=${_pair} consecutive=${_runs}"
         if [ "$_pair" = "$_prev_pair" ]; then
             _runs=$((_runs + 1))
             [ "$_runs" -ge "$STABILITY_RUNS" ] && { _stable=1; break; }
@@ -801,6 +811,7 @@ _await_stable_pair() {
 }
 
 run_probe() {
+    _count_progress "run_probe start"
     if ! box_reachable; then
         probe_cannot_run "cannot reach box ${OSTLER_BOX_HOST:-(local)} over ssh; no counts read"
     fi
@@ -1111,11 +1122,18 @@ self_test() {
         local reads="$_PROBE_TICK_FAKE_CURSOR"
         printf 'OK 10 0 0 10 10 0 10 0 %s ok 100 %s' "$reads" "$((1000 + reads))"
     }
-    _await_embed_drain
+    local _progress
+    _progress="$(mktemp "${TMPDIR:-/tmp}/people-count-progress.XXXXXX")" || probe_pass "PROGRESS CONTROL: mktemp failed"
+    _PROBE_TICK_FAKE_CURSOR=0
+    STEP_PROGRESS_FILE="$_progress" _await_embed_drain
     case "$_DRAIN_RESULT" in
         "EXPIRED 240 "*) ;;
         *) probe_pass "TOTAL DRAIN CAP CONTROL DID NOT FIRE: continually increasing queues must expire at total elapsed 240, got '${_DRAIN_RESULT}'" ;;
     esac
+    grep -q 'embed_drain start per_sighting_s=120 total_cap_s=240' "$_progress" \
+        && grep -q 'embed_drain expired elapsed_s=240' "$_progress" \
+        || probe_pass "PROGRESS CONTROL: actual drain start and expiry were not both recorded"
+    rm -f "$_progress"
 
     # instr119: the category breakdown is printed with the doctor gap, and an
     # unreadable one says NOT MEASURED. Output only, no verdict reads it.

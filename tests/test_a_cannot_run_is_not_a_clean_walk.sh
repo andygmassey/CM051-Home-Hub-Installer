@@ -130,6 +130,7 @@ _build_suite() {
     local dir="$1"; shift
     rm -rf "$dir"; mkdir -p "$dir/probes" "$dir/lib" "$dir/fixtures"
     cp "$RUNNER" "$dir/run_box_walk.sh"
+    cp "$REPO_ROOT/scripts/bounded_step.sh" "$dir/../bounded_step.sh"
     cp "$LIB"/*.sh "$dir/lib/"
     cp "$REPO_ROOT/scripts/box_walk_probes/seed_oracle_setup.py" "$dir/seed_oracle_setup.py"
     cp -R "$REPO_ROOT/scripts/box_walk_probes/fixtures/seed_oracle" "$dir/fixtures/seed_oracle"

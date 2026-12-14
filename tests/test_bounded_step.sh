@@ -50,6 +50,18 @@ echo "== B: clean commands pass their rc through"
 [ "$R0" = 0 ] && [ "$R3" = 3 ] && ! grep -q BOUNDED "$WORK/b0.out" "$WORK/b3.out" \
     && ok "B rc 0 -> 0, rc 3 -> 3, no diagnostic" || bad "B rc ${R0}/${R3}, wanted 0/3"
 
+echo "== D: the real box-walk runner uses the watchdog and records expiry as unmeasured"
+python3 - "$ROOT/scripts/box_walk_probes/run_box_walk.sh" <<'PYEND' || bad "D runner wiring assertion failed"
+import sys
+s = open(sys.argv[1]).read()
+assert 'out="$(bash "$HERE/../bounded_step.sh" "$_probe_bound" "$_probe_progress" -- bash "$p" 2>&1)"' in s
+assert 'if [ -s "${_probe_progress}.dump" ]' in s
+assert 'VERDICT: CANNOT-RUN -- probe exceeded the harness deadline' in s
+assert 'rc="$EX_CANNOT_RUN"' in s
+assert 'out="$(bash "$p" 2>&1)"' not in s
+PYEND
+[ "$FAIL" -eq 0 ] && ok "D runner watchdog wiring and CANNOT-RUN conversion present"
+
 echo "== C: mutant, kill_group neutered, must outlive the bound"
 MBOUND=4
 python3 -I - "$WRAP" "$WORK/mutant.sh" <<'PYEND' || { bad "C mutant did not apply (anchor moved)"; echo "$PASS passed, $FAIL failed"; exit 1; }
