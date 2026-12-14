@@ -363,6 +363,14 @@ def _err(exc, n=200):
     return redact_url(str(exc))[:n]
 
 
+SIGNED_WIKI_IFRAME = 'iframe[src^="/wiki/s/"]'
+
+
+def signed_wiki_frame(page):
+    element = page.query_selector(SIGNED_WIKI_IFRAME)
+    return element, element.content_frame() if element else None
+
+
 def slug_link_selector(slug):
     """Like person_link_selector, from a slug the runner took from the people API
     (which can carry a disambiguation suffix a name cannot reproduce)."""
@@ -651,17 +659,12 @@ def collect(base, token, out_dir, allow_write=False, tailscale_running="unknown"
         w = {"loaded": False, "stylesheets": sheets, "scripts": scripts, "denied": denied}
         try:
             nav("/wiki")
-            page.wait_for_selector("iframe", timeout=45000)
-            frame = None
-            for _ in range(60):
-                frame = next((fr for fr in page.frames if "/wiki/" in (fr.url or "")), None)
-                if frame and frame.url:
-                    break
-                time.sleep(0.5)
+            page.wait_for_selector(SIGNED_WIKI_IFRAME, timeout=45000)
+            element, frame = signed_wiki_frame(page)
             if frame is None:
-                raise RuntimeError("no wiki frame")
+                raise RuntimeError("no signed wiki frame")
             frame.wait_for_load_state("load", timeout=45000)
-            w["frame_url_session"] = "/wiki/s/" in (frame.url or "")
+            w["frame_url_session"] = (element.get_attribute("src") or "").startswith("/wiki/s/")
             time.sleep(2)
             info = frame.evaluate("""() => {
                 const h = document.querySelector('.md-header, header');
