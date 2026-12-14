@@ -43,7 +43,7 @@ chmod +x "${SSHD}/ssh"
 
 _stage() {
     local t="${WORK}/$1"
-    cp -R "$SRC" "$t"; rm -f "$t"/probes/*.sh
+    cp -R "$SRC" "$t"; cp "$SRC/../bounded_step.sh" "${WORK}/bounded_step.sh"; rm -f "$t"/probes/*.sh
     cat > "$t/probes/hub_screens_render_for_a_customer.sh" <<EOS
 #!/usr/bin/env bash
 [ "\${1:-}" = "--self-test" ] && exit 1

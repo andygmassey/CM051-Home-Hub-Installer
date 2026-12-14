@@ -61,6 +61,7 @@ _stage() {   # $1 = name -> prints the scripts/ dir of the staged tree
     local r="${WORK}/$1"
     mkdir -p "$r/scripts" "$r/walks" "$r/store"
     cp -R "$SRC" "$r/scripts/box_walk_probes"
+    cp "${REPO}/scripts/bounded_step.sh" "$r/scripts/"
     [ -f "${REPO}/scripts/early_repeat_fail_pass.sh" ] && cp "${REPO}/scripts/early_repeat_fail_pass.sh" "$r/scripts/"
     [ -f "${REPO}/scripts/lib_walk_store.sh" ] && cp "${REPO}/scripts/lib_walk_store.sh" "$r/scripts/"
     [ -f "${REPO}/scripts/walk_promote_scope.tsv" ] && cp "${REPO}/scripts/walk_promote_scope.tsv" "$r/scripts/"

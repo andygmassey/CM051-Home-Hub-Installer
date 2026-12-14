@@ -22,7 +22,7 @@ printf '#!/bin/sh\nprintf ABSENT\n' > "${SSHD}/ssh"; chmod +x "${SSHD}/ssh"
 
 _stage() {
     local t="${WORK}/$1"
-    cp -R "$SRC" "$t"; rm -f "$t"/probes/*.sh
+    cp -R "$SRC" "$t"; cp "$SRC/../bounded_step.sh" "${WORK}/bounded_step.sh"; rm -f "$t"/probes/*.sh
     cat > "$t/probes/stub_env.sh" <<EOS
 #!/usr/bin/env bash
 [ "\${1:-}" = "--self-test" ] && exit 1
