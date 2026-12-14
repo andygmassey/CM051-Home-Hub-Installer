@@ -1222,6 +1222,7 @@ test_wiki_summary_workers_pinned_at_one_for_every_tier.sh	WIRED	.github/workflow
 test_wiki_tailnet_gate.sh	WIRED	.github/workflows/wiki-tailnet-gate.yml
 test_wiring_ceiling_only_ever_decreases.sh	WIRED	.github/workflows/test-wiring.yml
 test_wow_moment_probes.sh	WIRED	.github/workflows/wow-moment-probes.yml
+test_wow_moments_declares_owner_destination.py	WIRED	.github/workflows/wow-moment-probes.yml
 test_write_pipeline_signals.sh	WIRED	.github/workflows/tests-unwired-sweep-mz.yml
 test_writer_reader_vocabulary_contracts.py	WIRED	.github/workflows/writer-reader-vocabulary.yml
 test_youtube_parser_does_not_claim_facebook.py	WIRED	.github/workflows/parser-claim-separation.yml

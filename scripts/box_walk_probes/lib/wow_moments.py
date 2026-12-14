@@ -73,7 +73,10 @@ def _http(method, url, body=None, headers=None, timeout=30):
 
 def _hub(path):
     tok = _secret("service_token", "PWG_SERVICE_TOKEN")
-    return _http("GET", HUB + path, headers={"Authorization": "Bearer " + tok} if tok else {})
+    headers = {"X-Ostler-Destination": "owner_own_brief"}
+    if tok:
+        headers["Authorization"] = "Bearer " + tok
+    return _http("GET", HUB + path, headers=headers)
 
 
 def _store_update(sparql):
