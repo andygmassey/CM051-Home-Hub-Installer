@@ -105,6 +105,7 @@ for f in $WRAPPERS; do
         H="${SANDBOX}/home"; O="${H}/.ostler"; mkdir -p "${O}/logs" "${H}/Library/LaunchAgents"
         (
             export HOME="$H" PATH="${BIN}:${PATH}"
+            export OSTLER_DERIVED_PREFERENCES_ENABLED=1
             OSTLER_DIR="$O"; LOGS_DIR="${O}/logs"
             ok() { :; }; warn() { :; }; info() { :; }; _ks_bounded() { :; }
             # shellcheck source=/dev/null

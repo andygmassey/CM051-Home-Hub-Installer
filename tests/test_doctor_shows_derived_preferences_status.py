@@ -79,6 +79,9 @@ def main() -> int:
                                  "reason": "load: 1m load 40.00 over 10 cores", "graph_node_count": 7}),
         "yielded": dict(record={"outcome": "yielded", "writer": "tick", "consecutive": 1,
                                 "reason": "the ingest slot is busy"}),
+        "disabled": dict(scheduled=False,
+                         record={"outcome": "disabled", "writer": "installer",
+                                 "reason": "Derived preferences are disabled in this release."}),
         "unreadable": dict(raw="{not json"),
     }
     for want, kw in cases.items():

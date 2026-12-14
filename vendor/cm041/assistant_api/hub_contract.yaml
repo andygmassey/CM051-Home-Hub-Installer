@@ -6318,6 +6318,8 @@
    "response_fields": [
     "cannot_check",
     "degraded",
+    "disabled",
+    "disabled_reason",
     "error",
     "generated_at",
     "items",

@@ -47,6 +47,8 @@
     -->
     <key>EnvironmentVariables</key>
     <dict>
+        <key>OSTLER_DERIVED_PREFERENCES_ENABLED</key>
+        <string>0</string>
         <key>PATH</key>
         <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
     </dict>

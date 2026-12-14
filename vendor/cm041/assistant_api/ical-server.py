@@ -13730,6 +13730,10 @@ def api_preferences_derived(limit=8, min_confidence=0.4, tier=None, destination=
     """GET /api/v1/preferences/derived -- derived affinities ("What you like")
     from the derived named graph; see _api_preferences_derived_core. An empty
     answer also carries ``still_learning`` (see _still_learning_note)."""
+    if os.environ.get("OSTLER_DERIVED_PREFERENCES_ENABLED", "").lower() in {"0", "false", "no"}:
+        return {"generated_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "items": [], "degraded": False, "disabled": True,
+                "disabled_reason": "Derived preferences are disabled in this release."}
     result = _api_preferences_derived_core(limit=limit, min_confidence=min_confidence, tier=tier,
                                            destination=destination)
     if not result.get("items"):
