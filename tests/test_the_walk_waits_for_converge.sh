@@ -84,7 +84,7 @@ printf -- '-- 1. wired into the runner, gating exactly the two count-reading pro
 src_line="$(grep -n 'lib/converge_wait.sh' "$RUNNER" | head -1 | cut -d: -f1)"
 call_line="$(grep -n 'converge_wait ||' "$RUNNER" | head -1 | cut -d: -f1)"
 gate_line="$(grep -n 'converge_gates_probe "\$b"' "$RUNNER" | head -1 | cut -d: -f1)"
-loop_line="$(grep -n '^    out="$(bash "$p" 2>&1)"' "$RUNNER" | head -1 | cut -d: -f1)"
+loop_line="$(grep -nF 'out="$(bash "$HERE/../bounded_step.sh"' "$RUNNER" | head -1 | cut -d: -f1)"
 
 [ -n "$src_line" ] && [ -n "$call_line" ] && [ -n "$gate_line" ]
 ok_or $? "the runner sources the lib, calls converge_wait, and gates in the loop" \

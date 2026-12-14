@@ -351,7 +351,7 @@ printf -- '-- 1. it is wired into the runner, in the right order --\n'
 src_line="$(grep -n 'lib/preference_seed.sh' "$RUNNER" | head -1 | cut -d: -f1)"
 apply_line="$(grep -n '^preference_seed_apply' "$RUNNER" | head -1 | cut -d: -f1)"
 forget_line="$(grep -n '^preference_seed_forget' "$RUNNER" | head -1 | cut -d: -f1)"
-loop_line="$(grep -n '^    out="$(bash "$p" 2>&1)"' "$RUNNER" | head -1 | cut -d: -f1)"
+loop_line="$(grep -nF 'out="$(bash "$HERE/../bounded_step.sh"' "$RUNNER" | head -1 | cut -d: -f1)"
 
 [ -n "$src_line" ] && [ -n "$apply_line" ]
 arm "the runner sources the lib and calls preference_seed_apply" $? \
