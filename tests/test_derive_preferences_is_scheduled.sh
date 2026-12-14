@@ -65,6 +65,17 @@ BIN_S="${SANDBOX}/stubbin"
 mkdir -p "$HOME_S" "$BIN_S"
 cat > "${BIN_S}/launchctl" <<'EOF'
 #!/bin/sh
+for target in "$@"; do :; done
+label="${target##*/}"
+loaded="${HOME}/.launchctl-${label}.loaded"
+case "${1:-}" in
+    bootstrap|load) : > "$loaded" ;;
+    print) [ -f "$loaded" ] || exit 1 ;;
+    bootout)
+        [ "${FAIL_BOOTOUT:-0}" != "1" ] || exit 1
+        rm -f "$loaded"
+        ;;
+esac
 exit 0
 EOF
 chmod +x "${BIN_S}/launchctl"
@@ -220,6 +231,43 @@ assert record["outcome"] == "disabled"
 assert "disabled in this release" in record["reason"]
 PYEND
 ok "disabled release records itself and leaves no derive plist"
+
+echo "E2: a loaded agent that refuses bootout is not a successful disable"
+BOOTOUT_HOME="${SANDBOX}/bootout-failure-home"
+mkdir -p "$BOOTOUT_HOME/Library/LaunchAgents"
+: > "$BOOTOUT_HOME/Library/LaunchAgents/com.ostler.derive-preferences.plist"
+: > "$BOOTOUT_HOME/.launchctl-com.ostler.derive-preferences.loaded"
+rc=0
+(
+    export HOME="$BOOTOUT_HOME" PATH="${BIN_S}:${PATH}" FAIL_BOOTOUT=1
+    OSTLER_DIR="${HOME}/.ostler" LOGS_DIR="${OSTLER_DIR}/logs"
+    OSTLER_DERIVED_PREFERENCES_ENABLED=0
+    ok() { :; }; warn() { :; }; info() { :; }
+    . "${SANDBOX}/ks.sh"
+    . "${SANDBOX}/_install_derive_preferences_agent.sh"
+    _install_derive_preferences_agent
+) || rc=$?
+[ "$rc" -ne 0 ] && [ -f "$BOOTOUT_HOME/.launchctl-com.ostler.derive-preferences.loaded" ] \
+    && ok "bootout failure with the agent still loaded returns rc=${rc}" \
+    || bad "a still-loaded agent was reported as disabled (rc=${rc})"
+
+echo "E3: an unwritable disabled record is not a successful disable"
+UNWRITABLE_HOME="${SANDBOX}/unwritable-home"
+mkdir -p "$UNWRITABLE_HOME"
+: > "${SANDBOX}/state-not-a-directory"
+rc=0
+(
+    export HOME="$UNWRITABLE_HOME" PATH="${BIN_S}:${PATH}"
+    OSTLER_DIR="${SANDBOX}/state-not-a-directory" LOGS_DIR="${SANDBOX}/logs"
+    OSTLER_DERIVED_PREFERENCES_ENABLED=0
+    ok() { :; }; warn() { :; }; info() { :; }
+    . "${SANDBOX}/ks.sh"
+    . "${SANDBOX}/_install_derive_preferences_agent.sh"
+    _install_derive_preferences_agent
+) || rc=$?
+[ "$rc" -ne 0 ] && [ ! -e "${SANDBOX}/state-not-a-directory/state/derived-preferences.json" ] \
+    && ok "unwritable state returns rc=${rc} and leaves no disclosure record" \
+    || bad "unwritable disabled state returned success (rc=${rc})"
 
 echo "F: the assistant, API and digest all receive the disabled state"
 python3 - "$INSTALL_SH" "$REPO_ROOT/context-refresh/launchd/com.creativemachines.ostler.context-refresh.plist" "$REPO_ROOT/context-refresh/bin/generate_pwg_context.py" <<'PYEND' || bad "a consumer is missing the disabled-state wiring"

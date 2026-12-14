@@ -369,12 +369,24 @@ _install_derive_preferences_agent() {
 
     if [[ "${OSTLER_DERIVED_PREFERENCES_ENABLED:-0}" == "0" ]]; then
         launchctl bootout "gui/$(id -u)/${label}" 2>/dev/null || true
-        rm -f "$plist"
-        mkdir -p "${OSTLER_DIR}/state" 2>/dev/null || true
+        rm -f "$plist" || { warn "ERROR: could not remove the derived-preferences LaunchAgent plist"; return 1; }
+        if launchctl print "gui/$(id -u)/${label}" >/dev/null 2>&1; then
+            warn "ERROR: could not disable derived preferences: the derive agent is still registered"
+            return 1
+        fi
+        mkdir -p "${OSTLER_DIR}/state" 2>/dev/null || { warn "ERROR: could not create the derived-preferences disabled-state directory"; return 1; }
         local _disabled_at="${OSTLER_CURRENT_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-        printf '{"schema":1,"outcome":"disabled","writer":"installer","last_run_at":null,"reason":"Derived preferences are disabled in this release.","disabled_at":"%s"}\n' \
-            "$_disabled_at" > "${OSTLER_DIR}/state/derived-preferences.json.tmp" \
-            && mv -f "${OSTLER_DIR}/state/derived-preferences.json.tmp" "${OSTLER_DIR}/state/derived-preferences.json"
+        if ! printf '{"schema":1,"outcome":"disabled","writer":"installer","last_run_at":null,"reason":"Derived preferences are disabled in this release.","disabled_at":"%s"}\n' \
+            "$_disabled_at" > "${OSTLER_DIR}/state/derived-preferences.json.tmp"; then
+            warn "ERROR: could not record the derived-preferences disabled state"
+            rm -f "${OSTLER_DIR}/state/derived-preferences.json.tmp"
+            return 1
+        fi
+        if ! mv -f "${OSTLER_DIR}/state/derived-preferences.json.tmp" "${OSTLER_DIR}/state/derived-preferences.json"; then
+            warn "ERROR: could not commit the derived-preferences disabled state"
+            rm -f "${OSTLER_DIR}/state/derived-preferences.json.tmp"
+            return 1
+        fi
         return 0
     fi
 
@@ -4283,14 +4295,14 @@ _ostler_promote_prelaunch_tree() {
 
     # RE-ARM THE STORE CREDENTIAL AGAINST THE PATH THAT NOW EXISTS.
     #
-    # _ostler_write_store_curl_config (defined :9721) captures the path BY
+    # _ostler_write_store_curl_config (defined :9733) captures the path BY
     # VALUE and never re-reads it:
-    #     :9722   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
-    #     :9767   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
-    # Its two top-level arming calls are :9776 and :17852, both of which run
+    #     :9734   local _conf="${OSTLER_DIR}/secrets/store-curl.conf"
+    #     :9779   _OSTLER_STORE_CURL_ARGS=( -K "$_conf" )
+    # Its two top-level arming calls are :9788 and :17864, both of which run
     # while _ostler_set_paths still has OSTLER_DIR bound to the
-    # /tmp/ostler-prelaunch-<pid> staging tree. :4269 above has just deleted
-    # that tree and :4273 has just rebound OSTLER_DIR to the final one, so
+    # /tmp/ostler-prelaunch-<pid> staging tree. :4281 above has just deleted
+    # that tree and :4285 has just rebound OSTLER_DIR to the final one, so
     # from this point the armed array held `-K <a path that no longer exists>`.
     #
     # WHAT THAT LOOKS LIKE FROM THE OUTSIDE, and why it cost three agents a
@@ -4302,16 +4314,16 @@ _ostler_promote_prelaunch_tree() {
     #
     # THE FILE MOVES, THE VALUE DOES NOT. This is NOT a new class and this
     # comment should not pretend to have found one. install.sh already carries
-    # it four times over, all catalogued at :734: #177 baked a staging path
+    # it four times over, all catalogued at :746: #177 baked a staging path
     # into the ollama-logrotate and ollama agent plists, #578 did it in nine
     # more plists, and the store-credential wiring default did it too. The
-    # WhatsApp Web session path did it again at :18647, where the note reads
+    # WhatsApp Web session path did it again at :18659, where the note reads
     # "The config FILE is promoted onto ~/.ostler/ later; the VALUE inside it
     # is not." This is the fifth. Counting it correctly matters, because the
     # recurrence is the finding.
     #
     # AND THE FIX BELOW IS AN INSTANCE FIX, WHICH THE FILE HAS ALREADY WARNED
-    # IS NOT ENOUGH. :18664 says of the previous one that its gate "is keyed to
+    # IS NOT ENOUGH. :18676 says of the previous one that its gate "is keyed to
     # the PLISTS by name", and that a gate keyed to a name does not cover a
     # class. The same is true of the gate added with this change: it is keyed
     # to THIS array. A gate that enumerates every staging-time capture and
@@ -4320,13 +4332,13 @@ _ostler_promote_prelaunch_tree() {
     # only changes that do. It is owed, not done.
     #
     # GUARDED, because promote has one call site EARLIER IN THE FILE than the
-    # writer's own definition: :7067 against a definition at :9721. Top-level
+    # writer's own definition: :7079 against a definition at :9733. Top-level
     # source order is execution order, so on that path the function does not
     # exist yet, and an unguarded call would print "command not found" and,
     # behind `|| true`, do nothing while looking applied. That path is harmless
-    # anyway: both armings (:9776, :17852) then run with OSTLER_DIR ALREADY
+    # anyway: both armings (:9788, :17864) then run with OSTLER_DIR ALREADY
     # rebound. The defect bites only when promote runs AFTER them, which is the
-    # :20865 / :21043 / :21200 / :21645 path. There the
+    # :20877 / :21055 / :21212 / :21657 path. There the
     # writer is defined, OSTLER_DIR is already final, and this call is the one
     # that actually closes the defect described above.
     if declare -f _ostler_write_store_curl_config >/dev/null 2>&1; then
