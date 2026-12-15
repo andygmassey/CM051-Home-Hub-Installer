@@ -18,6 +18,8 @@
 #       OstlerInstaller.app/                       (outer wrapper)
 #         Contents/Resources/
 #           Ostler.app/                            (nested Hub)
+#             Contents/Resources/ostler-payload/assistant-agent/
+#               OstlerAssistant.app/                 (deep upgrade payload)
 #           assistant-agent/OstlerAssistant.app/   (nested daemon)
 #
 # We create a shim that reads a `STAPLER_FAKE_STATE` file whose lines
@@ -38,7 +40,7 @@ trap 'rm -rf "${TMP}"' EXIT
 
 # ----- fixture DMG-mount ----------------------------------------------------
 MOUNT="${TMP}/Fake.dmg-mount"
-mkdir -p "${MOUNT}/OstlerInstaller.app/Contents/Resources/Ostler.app"
+mkdir -p "${MOUNT}/OstlerInstaller.app/Contents/Resources/Ostler.app/Contents/Resources/ostler-payload/assistant-agent/OstlerAssistant.app"
 mkdir -p "${MOUNT}/OstlerInstaller.app/Contents/Resources/assistant-agent/OstlerAssistant.app"
 
 # ----- stapler shim ---------------------------------------------------------
@@ -117,6 +119,54 @@ cat > "${STATE5}" <<EOF
 OstlerAssistant.app 65
 EOF
 run_case "Ostler.app AND OstlerAssistant.app both unstapled" "${STATE5}" 1
+
+# --- CASE 6: only the deep upgrade payload is invalid -> gate RED ------------
+# The exact suffix leaves both the Hub and primary daemon green. A depth cap
+# hides this app and therefore turns this required failure into a false pass.
+STATE6="${TMP}/state_upgrade_payload_unstapled"
+cat > "${STATE6}" <<EOF
+=/ostler-payload/assistant-agent/OstlerAssistant.app 65
+EOF
+run_case "nested upgrade-payload assistant unstapled (only)" "${STATE6}" 1
+
+# The production recipe must staple the payload while its parent can still be
+# resealed. The control removes that one operation and must invalidate the order.
+if python3 - "${SCRIPTS_DIR}/../gui/Makefile" <<'PY'
+from pathlib import Path
+import sys
+
+makefile = Path(sys.argv[1]).read_text()
+hub = makefile.split("notarise-hub:", 1)[1].split("\nnotarise-app:", 1)[0]
+tokens = [
+    'xcrun stapler staple "$$PAYLOAD_DAEMON"',
+    'Sealing Ostler.app again around the stapled upgrade payload',
+    'Notarising Ostler.app round 2 for its resealed CDHash',
+]
+
+def ordered(recipe):
+    positions = [recipe.find(token) for token in tokens]
+    return all(pos >= 0 for pos in positions) and positions == sorted(positions)
+
+if not ordered(hub):
+    print("FAIL: notarise-hub does not staple, reseal and re-notarise in order")
+    sys.exit(1)
+print("PASS: production notarise-hub staples the payload before the Hub round-2 seal")
+mutant = hub.replace(tokens[0], "true  # CONTROL: payload staple removed", 1)
+if ordered(mutant):
+    print("FAIL: control with the payload staple removed still satisfies the order")
+    sys.exit(1)
+print("PASS: control without the payload staple is rejected")
+apps = makefile.split("staple-apps:", 1)[1].split("\nnotarise-dmg:", 1)[0]
+if "[expected-unstapled]" in apps or '[ "$$CHECKED" -ge 4 ]' not in apps:
+    print("FAIL: staple-apps excludes a nested payload or lost its four-app denominator")
+    sys.exit(1)
+print("PASS: staple-apps validates every app with no nested-payload exclusion")
+PY
+then
+    PASS=$((PASS+1))
+else
+    FAIL=$((FAIL+1))
+fi
 
 printf '\n============================================================\n'
 printf 'Stapling-gate self-test: %d passed, %d failed\n' "${PASS}" "${FAIL}"
