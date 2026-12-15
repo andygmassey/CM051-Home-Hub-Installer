@@ -2660,7 +2660,7 @@ staple-apps: guard-local-cut check-tools
 	# then RE-SEAL the outer so it seals those new CodeResources, then notarise
 	# the outer AGAIN for its new CDHash, then staple the outer. One extra
 	# notarisation round (~5 min) buys a deterministic, valid artefact.
-	# NEVER STAPLE A BUNDLE THAT LIVES INSIDE ANOTHER BUNDLE'S RESOURCES.
+	# AFTER STAPLING INSIDE ANOTHER BUNDLE'S RESOURCES, RESEAL THAT PARENT TOO.
 	#
 	# codesign seals the two nesting locations differently:
 	#   Contents/Frameworks/  nested CODE, sealed by the child's own CDHash.
@@ -2683,10 +2683,10 @@ staple-apps: guard-local-cut check-tools
 	# entry, and round 2 was Accepted. Sparkle's Updater.app sits under
 	# Contents/Frameworks/ and has never caused this.
 	#
-	# A bundle inside another bundle's Resources tree is stapled by notarise-hub,
-	# which then reseals and re-notarises that immediate parent. Do not write its
-	# ticket here: the parent is already sealed. Validate it instead so a stale
-	# ticket fails the cut rather than becoming an offline-first-launch defect.
+	# Release re-signs nested apps, so the payload's earlier ticket can be stale
+	# here. Staple its final CDHash, then reseal, re-notarise and staple the
+	# immediate parent before the outer installer's reseal. This repairs the
+	# v1.0.38 mechanism without leaving the payload dependent on an online lookup.
 	#
 	# The predicate is about the MECHANISM, not one path: after stripping the
 	# outer prefix, any remaining '.app/Contents/Resources/' means this bundle
@@ -2718,12 +2718,41 @@ staple-apps: guard-local-cut check-tools
 	    REL="$${app#$(APP_PATH)/}"; \
 	    case "$$REL" in \
 	        *.app/Contents/Resources/*) \
-	            if xcrun stapler validate "$$app" >/dev/null 2>&1; then \
-	                printf '  [OK] %s (stapled before its parent was sealed)\n' "$$REL"; \
-	            else \
-	                printf '  [FAIL] %s -- invalid ticket in a nested Resources tree\n' "$$REL" >&2; \
+	            printf '  [STEP] %s: stapling final CDHash, then resealing its parent\n' "$$REL"; \
+	            xcrun stapler staple "$$app" >/dev/null 2>&1 || { \
+	                printf '  [FAIL] %s -- no ticket for its final CDHash\n' "$$REL" >&2; \
 	                FAIL=$$((FAIL+1)); \
+	                continue; \
+	            }; \
+	            NESTED_PARENT="$${app%/Contents/Resources/*}"; \
+	            case "$$NESTED_PARENT" in \
+	                *.app) ;; \
+	                *) echo "ERROR: cannot identify immediate parent app for $$app" >&2; exit 1;; \
+	            esac; \
+	            codesign --force --timestamp --options runtime \
+	                --sign "$(CODESIGN_ID)" "$$NESTED_PARENT" >/dev/null 2>&1 || { \
+	                echo "ERROR: could not reseal parent $$NESTED_PARENT" >&2; exit 1; \
+	            }; \
+	            PARENT_ZIP="$(BUILD_DIR)/nested-parent-notary.zip"; \
+	            PARENT_JSON="$(BUILD_DIR)/nested-parent-notary-result.json"; \
+	            rm -f "$$PARENT_ZIP"; \
+	            ditto -c -k --sequesterRsrc --keepParent "$$NESTED_PARENT" "$$PARENT_ZIP"; \
+	            xcrun notarytool submit "$$PARENT_ZIP" --keychain-profile "$(NOTARY_PROFILE)" \
+	                --wait --output-format json > "$$PARENT_JSON" 2>&1 || true; \
+	            cat "$$PARENT_JSON"; \
+	            PARENT_STATUS="$$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("status",""))' "$$PARENT_JSON" 2>/dev/null)"; \
+	            PARENT_SUBID="$$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("id",""))' "$$PARENT_JSON" 2>/dev/null)"; \
+	            rm -f "$$PARENT_ZIP"; \
+	            if [ "$$PARENT_STATUS" != "Accepted" ]; then \
+	                echo "ERROR: nested parent notarisation status '$$PARENT_STATUS' (not Accepted)." >&2; \
+	                xcrun notarytool log "$$PARENT_SUBID" --keychain-profile "$(NOTARY_PROFILE)" >&2 2>&1 \
+	                    || echo "  (could not fetch the log -- credentials or network)" >&2; \
+	                exit 1; \
 	            fi; \
+	            xcrun stapler staple "$$NESTED_PARENT" >/dev/null 2>&1 || { \
+	                echo "ERROR: could not staple resealed parent $$NESTED_PARENT" >&2; exit 1; \
+	            }; \
+	            printf '  [OK] %s and its resealed, re-notarised parent\n' "$$REL"; \
 	            continue;; \
 	    esac; \
 	    if xcrun stapler staple "$$app" >/dev/null 2>&1; then \
