@@ -136,6 +136,11 @@ mkdir -p "${RUNTIME_FIXTURE}/bin" "${RUNTIME_FIXTURE}/state" "${RUNTIME_FIXTURE}
 RUNTIME_APP="${RUNTIME_FIXTURE}/Ostler.app"
 RUNTIME_PAYLOAD="${RUNTIME_APP}/Contents/Resources/ostler-payload/assistant-agent/OstlerAssistant.app"
 mkdir -p "${RUNTIME_PAYLOAD}"
+STAPLE_OUTER="${RUNTIME_FIXTURE}/OstlerInstaller.app"
+STAPLE_HUB="${STAPLE_OUTER}/Contents/Resources/Ostler.app"
+STAPLE_PAYLOAD="${STAPLE_HUB}/Contents/Resources/ostler-payload/assistant-agent/OstlerAssistant.app"
+STAPLE_PRIMARY="${STAPLE_OUTER}/Contents/Resources/assistant-agent/OstlerAssistant.app"
+mkdir -p "${STAPLE_PAYLOAD}" "${STAPLE_PRIMARY}"
 export STUB_LOG="${RUNTIME_FIXTURE}/operations"
 export STUB_STATE="${RUNTIME_FIXTURE}/state"
 cat > "${RUNTIME_FIXTURE}/bin/xcrun" <<'SHIM_EOF'
@@ -144,7 +149,7 @@ set -u
 case "${1:-}" in
     stapler)
         action="${2:-}"; target="${3:-}"
-        key="$(basename "${target}")"
+        key="$(printf '%s' "${target}" | shasum -a 256 | awk '{print $1}')"
         if [[ "${action}" = staple ]]; then
             printf 'staple:%s\n' "${target}" >> "${STUB_LOG}"
             : > "${STUB_STATE}/${key}"
@@ -186,6 +191,9 @@ chmod +x "${RUNTIME_FIXTURE}/bin/xcrun" "${RUNTIME_FIXTURE}/bin/codesign" "${RUN
 
 run_notary_case() {
     local name="$1" source_mk="$2" expected_rc="$3"
+    local target="${4:-notarise-hub}"
+    local app="${5:-${RUNTIME_APP}}"
+    local payload="${6:-${RUNTIME_PAYLOAD}}"
     local case_dir="${RUNTIME_FIXTURE}/${name}"
     local mk="${case_dir}/Makefile"
     mkdir -p "${case_dir}"
@@ -197,15 +205,15 @@ check-tools:
 	@:
 MAKE_EOF
     : > "${STUB_LOG}"
-    rm -f "${STUB_STATE}/Ostler.app" "${STUB_STATE}/OstlerAssistant.app"
+    rm -f "${STUB_STATE}"/*
     PATH="${RUNTIME_FIXTURE}/bin:${PATH}" \
-        make --no-print-directory -f "${mk}" notarise-hub \
-        OSTLER_APP_PATH="${RUNTIME_APP}" \
+        make --no-print-directory -f "${mk}" "${target}" \
+        OSTLER_APP_PATH="${RUNTIME_APP}" APP_PATH="${app}" \
         BUILD_DIR="${RUNTIME_FIXTURE}/build" \
         NOTARY_PROFILE=synthetic CODESIGN_ID=synthetic TEAM_ID=V95N2B8X7A \
         > "${case_dir}/make.log" 2>&1
     local make_rc=$?
-    python3 - "${make_rc}" "${STUB_LOG}" "${RUNTIME_APP}" "${RUNTIME_PAYLOAD}" "${RUNTIME_FIXTURE}/build"
+    python3 - "${make_rc}" "${STUB_LOG}" "${app}" "${payload}" "${RUNTIME_FIXTURE}/build"
     local rc=$?
     if [[ "${rc}" -eq "${expected_rc}" ]]; then
         printf 'PASS: %s (validator rc=%s, make rc=%s)\n' "${name}" "${rc}" "${make_rc}"
@@ -269,6 +277,66 @@ if f"staple:{payload}" in operations:
     sys.exit(0)
 print("CONTROL RED: removing the Make binding omitted the payload staple")
 sys.exit(1)
+PY
+
+# Execute the real staple-apps target: the release-time payload is stapled, its
+# parent Hub is resealed and re-notarised, then the outer installer follows.
+run_notary_case "staple-apps-production" "${SCRIPTS_DIR}/../gui/Makefile" 0 staple-apps "${STAPLE_OUTER}" "${STAPLE_PAYLOAD}" <<'PY'
+import sys
+from pathlib import Path
+make_rc = int(sys.argv[1])
+operations = Path(sys.argv[2]).read_text().splitlines()
+app, payload, build = sys.argv[3:]
+hub = app + "/Contents/Resources/Ostler.app"
+required = [
+    f"staple:{payload}",
+    f"seal:{hub}",
+    f"notary:{build}/nested-parent-notary.zip",
+    f"staple:{hub}",
+    f"seal:{app}",
+    f"notary:{build}/OstlerInstaller-notary-round2.zip",
+    f"staple:{app}",
+]
+pos = -1
+for token in required:
+    try:
+        pos = operations.index(token, pos + 1)
+    except ValueError:
+        print(f"FAIL: staple-apps lacks ordered operation {token}")
+        print(f"make rc={make_rc}; operations={operations}")
+        sys.exit(1)
+if make_rc != 0:
+    print(f"FAIL: ordered operations present but make returned {make_rc}")
+    sys.exit(1)
+print("PASS: staple-apps repairs the payload, parent Hub and outer installer in order")
+PY
+
+# Removing the parent seal must fail the runtime proof even if every ticket call
+# still runs. This is the guard-bypassed-by-packaging regression.
+PARENT_MUTANT="${RUNTIME_FIXTURE}/parent-reseal-control.mk"
+python3 - "${SCRIPTS_DIR}/../gui/Makefile" "${PARENT_MUTANT}" <<'PY'
+from pathlib import Path
+import sys
+text = Path(sys.argv[1]).read_text()
+old = '--sign "$(CODESIGN_ID)" "$$NESTED_PARENT"'
+assert text.count(old) == 1
+Path(sys.argv[2]).write_text(text.replace(old, '--sign "$(CODESIGN_ID)" "$(APP_PATH)"', 1))
+PY
+run_notary_case "parent-reseal-control" "${PARENT_MUTANT}" 1 staple-apps "${STAPLE_OUTER}" "${STAPLE_PAYLOAD}" <<'PY'
+import sys
+from pathlib import Path
+operations = Path(sys.argv[2]).read_text().splitlines()
+app, payload = sys.argv[3:5]
+hub = app + "/Contents/Resources/Ostler.app"
+pos = -1
+for token in [f"staple:{payload}", f"seal:{hub}"]:
+    try:
+        pos = operations.index(token, pos + 1)
+    except ValueError:
+        print("CONTROL RED: payload was stapled but its parent was not resealed")
+        sys.exit(1)
+print("FAIL: parent-reseal control unexpectedly resealed the Hub")
+sys.exit(0)
 PY
 
 # The production recipe must staple the payload while its parent can still be
