@@ -151,7 +151,7 @@ def judge(f):
             add("chat: a not-yet-built person page says it is still being written",
                 NA, "page is not the not-built page: " + seen)
         if "link_is_this_person" in pl:
-            add("chat: the link opened is the asked person's page, not another reply's",
+            add("chat: the asked person's own link is present for opening",
                 pl.get("link_is_this_person"), "link_is_this_person={}".format(pl.get("link_is_this_person")))
         if st == "rendered":
             add("chat: a rendered person page names that person in its heading",
@@ -195,10 +195,14 @@ def judge(f):
                 and rpg.get("state") == "rendered" and rpg.get("heading_names_person"),
                 "anchor={} page state={} heading_names_person={} (name withheld)".format(
                     rp.get("anchor"), rpg.get("state"), rpg.get("heading_names_person")))
-        add("chat: a person link opens inside the app, sidebar still there",
-            pl.get("url_in_app") and pl.get("sidebar_present") and pl.get("person_frame_loaded"),
-            pl.get("error") or "in_app={} sidebar={} frame={}".format(
-                pl.get("url_in_app"), pl.get("sidebar_present"), pl.get("person_frame_loaded")))
+        if pl.get("selection_refused"):
+            add("chat: a person link opens inside the app, sidebar still there", None,
+                "CANNOT-RUN: " + pl["selection_refused"])
+        else:
+            add("chat: a person link opens inside the app, sidebar still there",
+                pl.get("url_in_app") and pl.get("sidebar_present") and pl.get("person_frame_loaded"),
+                pl.get("error") or "in_app={} sidebar={} frame={}".format(
+                    pl.get("url_in_app"), pl.get("sidebar_present"), pl.get("person_frame_loaded")))
 
     t = f.get("timeline") or {}
     rows = t.get("rows") or []
@@ -482,6 +486,15 @@ def person_link_selector(name):
     slug = re.sub(r"[^a-z0-9]+", "-", (name or "").casefold()).strip("-")
     # The trailing slash keeps jane-doe from matching jane-doe-smith.
     return 'main a[href*="/People/{0}/"], main a[href*="/people/{0}/"]'.format(slug) if slug else None
+
+
+def click_own_person_link(page, name):
+    """Click only the asked person's link; absence is measured, not substituted."""
+    link = page.locator(person_link_selector(name)).last
+    if link.count() == 0:
+        return False
+    link.click()
+    return True
 
 
 def _wait_chat_idle(page, max_s=WAIT_CAP_S, stable_s=10):
@@ -772,7 +785,6 @@ def collect(base, token, out_dir, allow_write=False, tailscale_running="unknown"
                 # the model's formatting (a path in backticks carried no anchor
                 # on v1.0.106 candidate 5), so one lucky reply proves nothing.
                 sel = 'main a[href*="/wiki/"], main a[href*=":8044"]'
-                own = person_link_selector(who)
                 asks = []
                 for _ in range(3):
                     _wait_chat_idle(page)
@@ -800,18 +812,20 @@ def collect(base, token, out_dir, allow_write=False, tailscale_running="unknown"
                                  "elapsed_s": w["elapsed_s"], "wait": fmt_wait(bud, w)})
                 pl["asks"] = asks
                 _wait_chat_idle(page)
-                pl["link_is_this_person"] = page.locator(own).count() > 0
-                link = page.locator(own if pl["link_is_this_person"] else sel).last
+                pl["link_is_this_person"] = page.locator(person_link_selector(who)).count() > 0
                 pl["raw_port_links"] = page.locator('main a[href*=":8044"]').count()
-                link.click()
-                time.sleep(4)
-                pl["url_in_app"] = page.url.startswith(base)
-                pl["sidebar_present"] = page.locator('a[href="/timeline"]').count() > 0
-                fr = next((f2 for f2 in page.frames if "/wiki/" in (f2.url or "")), None)
-                pl["person_frame_loaded"] = fr is not None
-                pl["page"] = _person_page_facts(page, who, public_name=True)
-                page.screenshot(path=os.path.join(out_dir, "person.png"))
-                pl["screenshot"] = os.path.join(out_dir, "person.png")
+                if not pl["link_is_this_person"]:
+                    pl["selection_refused"] = "asked-person link absent; no generic fallback was clicked"
+                else:
+                    click_own_person_link(page, who)
+                    time.sleep(4)
+                    pl["url_in_app"] = page.url.startswith(base)
+                    pl["sidebar_present"] = page.locator('a[href="/timeline"]').count() > 0
+                    fr = next((f2 for f2 in page.frames if "/wiki/" in (f2.url or "")), None)
+                    pl["person_frame_loaded"] = fr is not None
+                    pl["page"] = _person_page_facts(page, who, public_name=True)
+                    page.screenshot(path=os.path.join(out_dir, "person.png"))
+                    pl["screenshot"] = os.path.join(out_dir, "person.png")
                 # A real person WITH a compiled page must render their own
                 # heading (name withheld from every public record: only the
                 # facts below are kept, never the name).
@@ -1072,6 +1086,42 @@ def self_test():
         print("SELF-TEST FAIL: person_link_selector does not single out the asked person: {!r}".format(own))
         return EX_FAIL
     print("  ok    the link selector singles out the asked person's page")
+    # CLICK ARM: exercise the production helper with an absent own link and an
+    # available generic link. The generic link must never become the substitute.
+    class FakeLink:
+        def __init__(self, page, selector, count):
+            self.page, self.selector, self.count_value = page, selector, count
+        @property
+        def last(self):
+            return self
+        def count(self):
+            return self.count_value
+        def click(self):
+            self.page.clicked.append(self.selector)
+    class FakePage:
+        def __init__(self, own_count):
+            self.own_count, self.clicked = own_count, []
+        def locator(self, selector):
+            return FakeLink(self, selector, self.own_count if selector == own else 1)
+    present = FakePage(1)
+    if not click_own_person_link(present, "Jane Doe") or present.clicked != [own]:
+        print("SELF-TEST FAIL: the present own-link path did not click exactly the asked person's link")
+        return EX_FAIL
+    absent = FakePage(0)
+    if click_own_person_link(absent, "Jane Doe") or absent.clicked:
+        print("SELF-TEST FAIL: an absent own link fell through to a generic link")
+        return EX_FAIL
+    print("  ok    own-link click has positive and no-generic-fallback controls")
+    missing = copy.deepcopy(_good())
+    missing["person_link"].update(link_is_this_person=False,
+                                  selection_refused="asked-person link absent; no generic fallback was clicked")
+    own_row = [ok for n, ok, _ in judge(missing) if n.startswith("chat: the asked person's own link")]
+    open_row = [ok for n, ok, _ in judge(missing) if n.startswith("chat: a person link opens")]
+    if own_row != [False] or open_row != [None]:
+        print("SELF-TEST FAIL: absent own link must stay a product FAIL with destination CANNOT-RUN, got {} / {}".format(
+            own_row, open_row))
+        return EX_FAIL
+    print("  ok    absent own link stays red while its destination is honestly unmeasured")
     # N/A ARM: 'still being written' is judged only on the not-built page.
     na = copy.deepcopy(_good())
     na["person_link"]["page"] = {"state": "rendered", "heading_names_person": True}
