@@ -1,14 +1,10 @@
-"""Notification and organisation senders are not put into the people index.
+"""The people projection preserves every record the shared rule counts.
 
-Walk 131: a sender row named like "<Shop> Receipts" was a pwg:Person in Oxigraph
-and the people projection embedded it, so it surfaced as a person. The projection
-now leaves those rows out BEFORE the embed.
-
-The rule is a product rule, not the probe's display rule. It drops a row only on
-an unambiguous phrase, a plural keyword, a legal form, a marketplace or a domain,
-or on a singular ambiguous word (gift, deal, card, bank, club, shop, team, ...)
-TOGETHER WITH a second signal: a service mailbox local part on an email address.
-A given name plus a surname is kept, whatever the surname is.
+Walk 137: a separate service-sender filter removed 357 shared-countable graph
+people before embedding. Successful indexing passes then reported backlog zero
+while the graph and Qdrant customer-visible counts disagreed. Visibility belongs
+to the shared people_rules predicate; the projection must not drop that
+population first.
 
 The end-to-end test drives the real ingest_people_to_qdrant (the shipped
 vendored module) and stubs only its I/O boundaries. Synthetic data only; the
@@ -21,12 +17,14 @@ import sys
 import pytest
 
 VENDOR = pathlib.Path(__file__).resolve().parents[1] / "vendor"
-if str(VENDOR) not in sys.path:
-    sys.path.insert(0, str(VENDOR))
+CM041 = VENDOR / "cm041"
+for path in (VENDOR, CM041):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
 
+from assistant_api.people_rules import is_countable_person  # noqa: E402
 from ostler_fda import pwg_ingest as pi  # noqa: E402
 
-# Senders that must be dropped.
 SERVICE_SENDERS = [
     "acme receipts",
     "globex deals",
@@ -35,14 +33,10 @@ SERVICE_SENDERS = [
     "acme ltd",
     "the globex team",
 ]
-# A singular ambiguous word on its own is not a sender signal.
 DROP_ONLY_WITH_SECOND_SIGNAL = [
     ("jane card", ["noreply@example.com"]),
     ("jane bank", ["info@example.com"]),
 ]
-# NEGATIVE CONTROLS: a real person's name, in every shape the rule must keep.
-# Given name plus each ambiguous surname; the given name Gift plus a surname;
-# one CJK personal name; an email-only person with a personal address.
 KEEP = [
     "gift hollis",
     "jane deal",
@@ -129,22 +123,41 @@ def projected(monkeypatch):
         return len(points)
 
     monkeypatch.setattr(pi, "_qdrant_upsert_points", fake_upsert)
-    pi.ingest_people_to_qdrant()
-    return [p["payload"]["display_name"] for p in upserts]
+    result = pi.ingest_people_to_qdrant()
+    return {"rows": rows, "points": upserts, "result": result}
 
 
-def test_projection_embeds_no_service_sender(projected):
-    # "acme receipts" appears twice (one with a phone); the phone one is checked below.
-    leaked = sorted((set(projected) & set(SERVICE_SENDERS)) - {"acme receipts"})
-    assert leaked == [], "service senders were projected as people: %r" % leaked
+def test_every_shared_countable_record_reaches_the_projection(projected):
+    rows = projected["rows"]
+    expected = {
+        row["uri"] for row in rows
+        if is_countable_person(
+            row["display_name"], row["given_name"], row["family_name"],
+            row["emails"], row["phones"],
+        )
+    }
+    actual = {point["payload"]["person_uri"] for point in projected["points"]}
+    assert expected
+    assert expected - actual == set(), "shared-countable graph people disappeared before embedding"
+    assert projected["result"]["status"] == "ok"
+    assert projected["result"]["total"] == len(rows)
+    assert projected["result"]["backlog"] == 0
+
+
+def test_projection_preserves_service_shaped_rows(projected):
+    names = [point["payload"]["display_name"] for point in projected["points"]]
+    missing = sorted(set(SERVICE_SENDERS) - set(names))
+    assert missing == [], "service-shaped rows disappeared before embedding: %r" % missing
 
 
 def test_projection_keeps_every_negative_control(projected):
+    names = [point["payload"]["display_name"] for point in projected["points"]]
     expected = [n for n in KEEP if n.isascii()] + [n for n, _ in KEEP_WITH_PERSONAL_EMAIL]
-    missing = sorted(set(expected) - set(projected))
+    missing = sorted(set(expected) - set(names))
     assert missing == [], "real people were dropped: %r" % missing
 
 
-def test_projection_drops_ambiguous_word_only_with_service_mailbox(projected):
-    assert "jane card" in projected  # the personal-email row survives
-    assert projected.count("jane card") == 2  # personal-email row kept, noreply row dropped
+def test_projection_preserves_an_ambiguous_name_with_a_service_mailbox(projected):
+    names = [point["payload"]["display_name"] for point in projected["points"]]
+    assert is_countable_person("jane card", emails=["noreply@example.com"])
+    assert names.count("jane card") == 3
