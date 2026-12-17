@@ -31,6 +31,9 @@ import re
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from customer_read import click_with_welcome_retry
+
 EX_PASS, EX_FAIL, EX_CANNOT = 0, 1, 78
 # An arm whose precondition did not arise: neither a pass nor a fail nor a
 # CANNOT-RUN, and never counted as any of them.
@@ -645,7 +648,7 @@ def collect(base, token, out_dir, allow_write=False, tailscale_running="unknown"
                 time.sleep(2)
             link = page.locator('a[href="%s"]' % path)
             if link.count() > 0:
-                link.first.click()
+                click_with_welcome_retry(page, 'a[href="%s"]' % path)
             else:
                 page.evaluate("p => { history.pushState({}, '', p);"
                               " dispatchEvent(new PopStateEvent('popstate')); }", path)

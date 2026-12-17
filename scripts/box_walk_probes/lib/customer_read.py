@@ -1408,14 +1408,25 @@ def dismiss_welcome_modal(page, timeout_ms=5000):
     raise RuntimeError("welcome modal is open and has no button named any of %s" % (list(WELCOME_CLOSE_NAMES),))
 
 
+def click_with_welcome_retry(page, selector, timeout_ms=30000):
+    dismiss_welcome_modal(page)
+    try:
+        page.locator(selector).first.click(timeout=timeout_ms)
+        return
+    except Exception:
+        if page.locator(WELCOME_DIALOG_SELECTOR).count() == 0:
+            raise
+        dismiss_welcome_modal(page)
+        page.locator(selector).first.click(timeout=timeout_ms)
+
+
 def click_target(page, selector, out_dir, label, console_errors=None, timeout_ms=30000):
     """Click the first match of a CSS selector. On failure save a screenshot and the
     page's console errors into out_dir (evidence stays where the walk runs, never
     in git) and raise RuntimeError carrying the full exception tail plus the
     visible/enabled/covered line."""
     try:
-        dismiss_welcome_modal(page)
-        page.locator(selector).first.click(timeout=timeout_ms)
+        click_with_welcome_retry(page, selector, timeout_ms)
         return
     except Exception as exc:
         parts = ["click %s failed" % label, exc_tail(exc), describe_click_target(page, selector)]
