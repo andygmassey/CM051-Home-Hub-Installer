@@ -15,6 +15,8 @@ Cases:
   3. no modal (control): the click succeeds, nothing else happens.
   4. modal with no known button: fails LOUD, naming the cause (not a 30 s timeout).
   5. modal whose button does not close it: fails LOUD ("still open").
+  6. modal appears after the first dismissal check: retry dismisses it through
+     its real button, then navigation lands. Hub navigation uses the same helper.
 
 CUSTOMER_READ_SUBJECT=<path> points at another copy of customer_read.py (the trial
 tree's copy gives RED: case 1 and 2 time out on 'intercepts pointer events').
@@ -55,6 +57,7 @@ PAGES = {
     "none": "<!doctype html><body>" + NAV,
     "unknown_button": "<!doctype html><body>" + NAV + COVER + H1 + '<button>Whatever</button>' + END,
     "stuck": "<!doctype html><body>" + NAV + COVER + H1 + '<button onclick="window.__closedBy=\'stuck\'">Not now</button>' + END,
+    "delayed": "<!doctype html><body>" + NAV.replace('id="home"', 'id="home" style="visibility:hidden"') + '<script>setTimeout(() => { document.body.insertAdjacentHTML("beforeend", ' + repr(COVER + H1 + NOTNOW + END) + '); }, 200); setTimeout(() => { document.getElementById("home").style.visibility="visible"; }, 300);</script>',
 }
 
 fail = 0
@@ -95,6 +98,11 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
     check("only the corner X present: the nav click succeeds", err == "", err)
     check("only the corner X present: dismissed through 'Close welcome'", page.evaluate("window.__closedBy") == "x")
 
+    err = run(page, out, "delayed")
+    check("delayed modal: the nav click succeeds", err == "", err)
+    check("delayed modal: dismissed through its real 'Not now' button and nav landed",
+          page.evaluate("window.__closedBy") == "notnow" and page.evaluate("window.__went === true"))
+
     err = run(page, out, "none")
     check("control, no modal: the nav click succeeds", err == "", err)
     check("control, no modal: the click landed", page.evaluate("window.__went === true"))
@@ -107,6 +115,11 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
     err = run(page, out, "stuck")
     check("modal that does not close fails loud ('still open')", "still open" in err, err)
     browser.close()
+
+hub_source = open(os.path.join(HERE, "..", "scripts", "box_walk_probes", "lib", "hub_screens.py"), encoding="utf-8").read()
+nav_source = hub_source.split("def nav(", 1)[1].split("# -- wiki", 1)[0]
+check("hub screen navigation uses the same delayed-modal retry",
+      "click_with_welcome_retry(page," in nav_source)
 
 print("%s" % ("FAIL" if fail else "all hold"))
 sys.exit(1 if fail else 0)
