@@ -89,7 +89,9 @@ def run_hub(page, out, key):
     page.set_content(PAGES[key])
     page.wait_for_timeout(150)
     try:
-        hub_mod.click_navigation(page, "a#home", out, key, [], timeout_ms=2500)
+        console = ["error: /wiki/s/synthetic-session/?token=synthetic-token",
+                   "pageerror: /People/synthetic-person/"]
+        hub_mod.click_navigation(page, "a#home", out, key, console, timeout_ms=2500)
         return ""
     except Exception as exc:
         return str(exc)
@@ -153,6 +155,15 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
         check("full navigation error keeps the timeout and covering element",
               "Timeout 2500ms exceeded" in full_error and "covered_by=div" in full_error,
               full_error)
+    if os.path.isfile(console_path):
+        console_evidence = open(console_path, encoding="utf-8").read()
+        check("console and pageerror evidence redact sessions, tokens and person slugs",
+              "synthetic-session" not in console_evidence
+              and "synthetic-token" not in console_evidence
+              and "synthetic-person" not in console_evidence
+              and "/wiki/s/<redacted>/" in console_evidence
+              and "/People/<redacted>/" in console_evidence,
+              console_evidence)
     browser.close()
 
 hub_source = open(HUB_SUBJ, encoding="utf-8").read()

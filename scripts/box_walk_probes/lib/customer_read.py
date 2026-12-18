@@ -1444,7 +1444,7 @@ def click_target(page, selector, out_dir, label, console_errors=None, timeout_ms
             page.screenshot(path=shot)
             cpath = os.path.join(out_dir, "cr-click-timeout-%s-console.txt" % label)
             with open(cpath, "w", encoding="utf-8") as fh:
-                fh.write("\n".join(console_errors or []) + "\n")
+                fh.write("\n".join(click_error_text(e) for e in console_errors or []) + "\n")
             parts.append("evidence saved: %s, %s (%d console error(s))" % (shot, cpath, len(console_errors or [])))
         except Exception as e2:
             parts.append("evidence NOT saved: %s" % str(e2)[:80])
