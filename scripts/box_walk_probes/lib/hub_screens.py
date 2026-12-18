@@ -32,7 +32,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from customer_read import click_with_welcome_retry
+from customer_read import click_error_text, click_target
 
 EX_PASS, EX_FAIL, EX_CANNOT = 0, 1, 78
 # An arm whose precondition did not arise: neither a pass nor a fail nor a
@@ -370,6 +370,17 @@ def _err(exc, n=200):
     return redact_url(str(exc))[:n]
 
 
+def click_navigation(page, selector, out_dir, label, console_errors, timeout_ms=30000):
+    """Keep the complete redacted click failure beside click_target's screenshot."""
+    try:
+        click_target(page, selector, out_dir, label, console_errors, timeout_ms=timeout_ms)
+    except Exception as exc:
+        path = os.path.join(out_dir, label + "-error.txt")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(click_error_text(exc) + "\n")
+        raise RuntimeError("%s; full redacted failure: %s" % (_err(exc), path)) from exc
+
+
 SIGNED_WIKI_IFRAME = 'iframe[src^="/wiki/s/"]'
 
 
@@ -620,6 +631,9 @@ def collect(base, token, out_dir, allow_write=False, tailscale_running="unknown"
         ctx.add_init_script(
             "try { localStorage.setItem('zeroclaw_token', %s); } catch (e) {}" % json.dumps(token))
         page = ctx.new_page()
+        console_errors = []
+        page.on("console", lambda m: console_errors.append("%s: %s" % (m.type, m.text[:300])) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: console_errors.append("pageerror: %s" % str(e)[:300]))
         done_count = [0]   # chat socket done frames seen so far
 
         def _on_ws(ws):
@@ -648,7 +662,8 @@ def collect(base, token, out_dir, allow_write=False, tailscale_running="unknown"
                 time.sleep(2)
             link = page.locator('a[href="%s"]' % path)
             if link.count() > 0:
-                click_with_welcome_retry(page, 'a[href="%s"]' % path)
+                label = "nav" + re.sub(r"[^a-z0-9]+", "-", path.lower()).strip("-")
+                click_navigation(page, 'a[href="%s"]' % path, out_dir, label, console_errors)
             else:
                 page.evaluate("p => { history.pushState({}, '', p);"
                               " dispatchEvent(new PopStateEvent('popstate')); }", path)

@@ -1420,16 +1420,24 @@ def click_with_welcome_retry(page, selector, timeout_ms=30000):
         page.locator(selector).first.click(timeout=timeout_ms)
 
 
+def click_error_text(exc):
+    """Keep the complete failure while removing credentials and person slugs."""
+    text = str(exc).strip()
+    text = re.sub(r"/wiki/s/[^/\s\"']+", "/wiki/s/<redacted>", text)
+    text = re.sub(r"([?&](?:token|session)=)[^&\s\"']+", r"\1<redacted>", text, flags=re.IGNORECASE)
+    return re.sub(r"(/people/)[^/?#\s\"'\]\)]+", r"\1<redacted>", text, flags=re.IGNORECASE)
+
+
 def click_target(page, selector, out_dir, label, console_errors=None, timeout_ms=30000):
     """Click the first match of a CSS selector. On failure save a screenshot and the
     page's console errors into out_dir (evidence stays where the walk runs, never
-    in git) and raise RuntimeError carrying the full exception tail plus the
-    visible/enabled/covered line."""
+    in git) and raise RuntimeError carrying the complete redacted exception plus
+    the visible/enabled/covered line."""
     try:
         click_with_welcome_retry(page, selector, timeout_ms)
         return
     except Exception as exc:
-        parts = ["click %s failed" % label, exc_tail(exc), describe_click_target(page, selector)]
+        parts = ["click %s failed" % label, click_error_text(exc), describe_click_target(page, selector)]
         try:
             os.makedirs(out_dir, exist_ok=True)
             shot = os.path.join(out_dir, "cr-click-timeout-%s.png" % label)
