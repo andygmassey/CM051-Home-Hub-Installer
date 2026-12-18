@@ -222,7 +222,7 @@ PYTHON_BUNDLE_TARBALL  := $(BUILD_DIR)/python-bundle.tar.gz
 # DAEMON_VERSION + DAEMON_SHA256 and run `make download-daemon` to
 # verify the fetch + checksum still pass.
 # ---------------------------------------------------------------------------
-DAEMON_VERSION       ?= 0.5.51
+DAEMON_VERSION       ?= 0.5.53
 # SHA-256 of the published hub-v$(DAEMON_VERSION) tarball
 # (ostler-assistant-aarch64-apple-darwin-v$(DAEMON_VERSION).tar.gz). Verified
 # fail-closed in download-daemon: a mismatch deletes the file + aborts the cut,
@@ -316,7 +316,7 @@ DAEMON_VERSION       ?= 0.5.51
 # has been published at ostler-ai/ostler-assistant. Cutting v1.0.91 before
 # that second artefact exists will fail exactly as v1.0.81 did (see the
 # v1.0.81 note above) -- out of scope for this pin, flagged for whoever cuts.
-DAEMON_SHA256        ?= 6827f62d1fdb30533dc8a94a9784feefba1b488aed6070a0bb327e78042ebef6
+DAEMON_SHA256        ?= 0086308486a31ed011e081b7859927d8aca04c3ea2c86c3accec8e0cf2c8d7fb
 DAEMON_REPO          ?= ostler-ai/ostler-releases
 DAEMON_TARGET        ?= aarch64-apple-darwin
 DAEMON_TARBALL_NAME  := ostler-assistant-$(DAEMON_TARGET)-v$(DAEMON_VERSION).tar.gz
@@ -437,7 +437,7 @@ HUB_APP_TARBALL_CACHE := $(BUILD_DIR)/$(HUB_APP_TARBALL_NAME)
 # produced is byte-identical (sha256 2b65537ee0...) to the copy already
 # grepped and differentially proven inside the hub-v0.4.80 daemon tarball,
 # and both binaries carry the same *_FRONTEND_COMMIT marker.
-HUB_APP_SHA256       ?= b66afed2b3e65f886d27f3e4937fe8f00ea7dfcb681ad9dffc3a454b2fbcc5dd
+HUB_APP_SHA256       ?= 98e004fb707afc022ad5c4a763032abec8e855b6aef38a2857779cadc79034f1
 
 # ---------------------------------------------------------------------------
 # SAFARI EXTENSION (CM020) -- the third artefact the cut cannot build itself.
@@ -2495,13 +2495,15 @@ dmg-bg:
 # notarised and stapled before anything seals it. Then staple-apps is a no-op
 # rewrite of identical bytes and the outer stays valid -- and the Hub can also
 # launch offline on first run, which is what #221 wanted in the first place.
+notarise-hub: PAYLOAD_DAEMON = $(OSTLER_APP_PATH)/Contents/Resources/ostler-payload/assistant-agent/OstlerAssistant.app
 notarise-hub: guard-local-cut check-tools
 	@if [ ! -d "$(OSTLER_APP_PATH)" ]; then \
 	    echo "ERROR: OSTLER_APP_PATH is not a directory: $(OSTLER_APP_PATH)" >&2; \
 	    exit 1; \
 	fi
-	@if xcrun stapler validate "$(OSTLER_APP_PATH)" >/dev/null 2>&1; then \
-	    echo "[skip] Ostler.app already carries a valid ticket -- nothing to do."; \
+	@if xcrun stapler validate "$(OSTLER_APP_PATH)" >/dev/null 2>&1 \
+	   && { [ ! -d "$(PAYLOAD_DAEMON)" ] || xcrun stapler validate "$(PAYLOAD_DAEMON)" >/dev/null 2>&1; }; then \
+	    echo "[skip] Ostler.app and its upgrade payload already carry valid tickets -- nothing to do."; \
 	else \
 	    printf '[STEP] Re-signing embedded upgrade-payload Mach-Os inside Ostler.app\n'; \
 	    PAYLOAD="$(OSTLER_APP_PATH)/Contents/Resources/ostler-payload"; \
@@ -2526,7 +2528,7 @@ notarise-hub: guard-local-cut check-tools
 	        echo "  Refusing to spend a notarisation cycle on a bundle Apple will reject." >&2; \
 	        exit 1; \
 	    fi; \
-	    printf '[STEP] Notarising Ostler.app (Hub) so the installer seals a STAPLED bundle\n'; \
+	    printf '[STEP] Notarising Ostler.app round 1 to register the final upgrade-payload CDHash\n'; \
 	    HUB_ZIP="$(BUILD_DIR)/Ostler-hub-notary.zip"; \
 	    rm -f "$$HUB_ZIP"; \
 	    ditto -c -k --sequesterRsrc --keepParent "$(OSTLER_APP_PATH)" "$$HUB_ZIP"; \
@@ -2549,14 +2551,48 @@ notarise-hub: guard-local-cut check-tools
 	        echo "--- end rejection log ---" >&2; \
 	        exit 1; \
 	    fi; \
+	    if [ -d "$(PAYLOAD_DAEMON)" ]; then \
+	        printf '[STEP] Stapling the upgrade payload before resealing its parent Hub\n'; \
+	        xcrun stapler staple "$(PAYLOAD_DAEMON)" \
+	            || { echo "ERROR: stapler failed on the upgrade-payload assistant" >&2; exit 1; }; \
+	        xcrun stapler validate "$(PAYLOAD_DAEMON)" >/dev/null 2>&1 \
+	            || { echo "ERROR: upgrade-payload assistant ticket is invalid after stapling" >&2; exit 1; }; \
+	        printf '[STEP] Sealing Ostler.app again around the stapled upgrade payload\n'; \
+	        codesign --force --timestamp --options runtime \
+	            --sign "$(CODESIGN_ID)" "$(OSTLER_APP_PATH)" >/dev/null 2>&1 \
+	            || { echo "ERROR: could not reseal Ostler.app around the upgrade payload" >&2; exit 1; }; \
+	        printf '[STEP] Notarising Ostler.app round 2 for its resealed CDHash\n'; \
+	        HUB_ZIP="$(BUILD_DIR)/Ostler-hub-notary-round2.zip"; \
+	        SUB_JSON="$(BUILD_DIR)/hub-notary-round2-result.json"; \
+	        rm -f "$$HUB_ZIP"; \
+	        ditto -c -k --sequesterRsrc --keepParent "$(OSTLER_APP_PATH)" "$$HUB_ZIP"; \
+	        xcrun notarytool submit "$$HUB_ZIP" --keychain-profile "$(NOTARY_PROFILE)" \
+	            --wait --output-format json > "$$SUB_JSON" 2>&1 || true; \
+	        cat "$$SUB_JSON"; \
+	        STATUS="$$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("status",""))' "$$SUB_JSON" 2>/dev/null)"; \
+	        SUBID="$$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("id",""))' "$$SUB_JSON" 2>/dev/null)"; \
+	        rm -f "$$HUB_ZIP"; \
+	        if [ "$$STATUS" != "Accepted" ]; then \
+	            echo "ERROR: Hub round-2 notarisation status is '$$STATUS' (not Accepted)." >&2; \
+	            echo "--- Apple's rejection log for $$SUBID ---" >&2; \
+	            xcrun notarytool log "$$SUBID" --keychain-profile "$(NOTARY_PROFILE)" >&2 2>&1 \
+	              || echo "  (could not fetch the log -- credentials or network)" >&2; \
+	            echo "--- end rejection log ---" >&2; \
+	            exit 1; \
+	        fi; \
+	    fi; \
 	    printf '[STEP] Stapling the ticket into Ostler.app\n'; \
 	    xcrun stapler staple "$(OSTLER_APP_PATH)" || { echo "ERROR: stapler failed on Ostler.app" >&2; exit 1; }; \
 	fi
 	@xcrun stapler validate "$(OSTLER_APP_PATH)" >/dev/null 2>&1 || { \
 	    echo "ERROR: Ostler.app has no valid ticket after notarise+staple." >&2; exit 1; }
+	@if [ -d "$(PAYLOAD_DAEMON)" ]; then \
+	    xcrun stapler validate "$(PAYLOAD_DAEMON)" >/dev/null 2>&1 || { \
+	        echo "ERROR: upgrade-payload assistant has no valid ticket after Hub reseal." >&2; exit 1; }; \
+	fi
 	@codesign --verify --deep --strict "$(OSTLER_APP_PATH)" 2>/dev/null || { \
 	    echo "ERROR: Ostler.app signature invalid after stapling -- do not seal it." >&2; exit 1; }
-	@echo "[OK] Ostler.app notarised, stapled and still validly signed."
+	@echo "[OK] Ostler.app and its upgrade payload are notarised, stapled and still validly signed."
 
 notarise-app: guard-local-cut check-tools
 	@if [ ! -d "$(APP_PATH)" ]; then \
@@ -2624,7 +2660,7 @@ staple-apps: guard-local-cut check-tools
 	# then RE-SEAL the outer so it seals those new CodeResources, then notarise
 	# the outer AGAIN for its new CDHash, then staple the outer. One extra
 	# notarisation round (~5 min) buys a deterministic, valid artefact.
-	# NEVER STAPLE A BUNDLE THAT LIVES INSIDE ANOTHER BUNDLE'S RESOURCES.
+	# AFTER STAPLING INSIDE ANOTHER BUNDLE'S RESOURCES, RESEAL THAT PARENT TOO.
 	#
 	# codesign seals the two nesting locations differently:
 	#   Contents/Frameworks/  nested CODE, sealed by the child's own CDHash.
@@ -2647,11 +2683,10 @@ staple-apps: guard-local-cut check-tools
 	# entry, and round 2 was Accepted. Sparkle's Updater.app sits under
 	# Contents/Frameworks/ and has never caused this.
 	#
-	# Skipping the staple costs nothing that was ever had: the payload daemon
-	# was a BARE BINARY through v1.0.37 and bare binaries cannot be stapled,
-	# so no shipped version has carried a ticket there. It is still notarised
-	# -- round 1 covers every nested CDHash -- so Gatekeeper accepts it on the
-	# online check, exactly as it did for the bare binary.
+	# Release re-signs nested apps, so the payload's earlier ticket can be stale
+	# here. Staple its final CDHash, then reseal, re-notarise and staple the
+	# immediate parent before the outer installer's reseal. This repairs the
+	# v1.0.38 mechanism without leaving the payload dependent on an online lookup.
 	#
 	# The predicate is about the MECHANISM, not one path: after stripping the
 	# outer prefix, any remaining '.app/Contents/Resources/' means this bundle
@@ -2683,17 +2718,52 @@ staple-apps: guard-local-cut check-tools
 	    REL="$${app#$(APP_PATH)/}"; \
 	    case "$$REL" in \
 	        *.app/Contents/Resources/*) \
-	            printf '  [skip] %s\n' "$$REL"; \
-	            printf '         inside a nested bundle Resources tree -- stapling would break its seal\n'; \
+	            printf '  [STEP] %s: stapling final CDHash, then resealing its parent\n' "$$REL"; \
+	            xcrun stapler staple "$$app" >/dev/null 2>&1 || { \
+	                printf '  [FAIL] %s -- no ticket for its final CDHash\n' "$$REL" >&2; \
+	                FAIL=$$((FAIL+1)); \
+	                continue; \
+	            }; \
+	            NESTED_PARENT="$${app%/Contents/Resources/*}"; \
+	            case "$$NESTED_PARENT" in \
+	                *.app) ;; \
+	                *) echo "ERROR: cannot identify immediate parent app for $$app" >&2; exit 1;; \
+	            esac; \
+	            codesign --force --timestamp --options runtime \
+	                --sign "$(CODESIGN_ID)" "$$NESTED_PARENT" >/dev/null 2>&1 || { \
+	                echo "ERROR: could not reseal parent $$NESTED_PARENT" >&2; exit 1; \
+	            }; \
+	            PARENT_ZIP="$(BUILD_DIR)/nested-parent-notary.zip"; \
+	            PARENT_JSON="$(BUILD_DIR)/nested-parent-notary-result.json"; \
+	            rm -f "$$PARENT_ZIP"; \
+	            ditto -c -k --sequesterRsrc --keepParent "$$NESTED_PARENT" "$$PARENT_ZIP"; \
+	            xcrun notarytool submit "$$PARENT_ZIP" --keychain-profile "$(NOTARY_PROFILE)" \
+	                --wait --output-format json > "$$PARENT_JSON" 2>&1 || true; \
+	            cat "$$PARENT_JSON"; \
+	            PARENT_STATUS="$$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("status",""))' "$$PARENT_JSON" 2>/dev/null)"; \
+	            PARENT_SUBID="$$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("id",""))' "$$PARENT_JSON" 2>/dev/null)"; \
+	            rm -f "$$PARENT_ZIP"; \
+	            if [ "$$PARENT_STATUS" != "Accepted" ]; then \
+	                echo "ERROR: nested parent notarisation status '$$PARENT_STATUS' (not Accepted)." >&2; \
+	                xcrun notarytool log "$$PARENT_SUBID" --keychain-profile "$(NOTARY_PROFILE)" >&2 2>&1 \
+	                    || echo "  (could not fetch the log -- credentials or network)" >&2; \
+	                exit 1; \
+	            fi; \
+	            xcrun stapler staple "$$NESTED_PARENT" >/dev/null 2>&1 || { \
+	                echo "ERROR: could not staple resealed parent $$NESTED_PARENT" >&2; exit 1; \
+	            }; \
+	            printf '  [OK] %s and its resealed, re-notarised parent\n' "$$REL"; \
 	            continue;; \
 	    esac; \
 	    if xcrun stapler staple "$$app" >/dev/null 2>&1; then \
 	        printf '  [OK] %s\n' "$$REL"; \
 	    else \
-	        printf '  [skip] %s (no ticket issued for this CDHash)\n' "$$REL"; \
+	        printf '  [FAIL] %s (no ticket issued for this CDHash)\n' "$$REL" >&2; \
+	        FAIL=$$((FAIL+1)); \
 	    fi; \
 	done < "$$NESTED_LIST"; \
-	rm -f "$$NESTED_LIST"
+	rm -f "$$NESTED_LIST"; \
+	[ "$$FAIL" -eq 0 ] || { echo "ERROR: nested stapling failed on $$FAIL bundle(s)" >&2; exit 1; }
 	$(STEP) "Round 1: re-sealing the outer .app so it seals the freshly stapled nested bundles"
 	codesign --force --sign "$(CODESIGN_ID)" --options runtime --timestamp --entitlements "OstlerInstaller/OstlerInstaller.entitlements" "$(APP_PATH)"
 	@codesign --verify --deep --strict "$(APP_PATH)" 2>/dev/null || { \
@@ -2723,44 +2793,31 @@ staple-apps: guard-local-cut check-tools
 	$(STEP) "Round 2: stapling the outer .app"
 	@xcrun stapler staple "$(APP_PATH)" || { echo "ERROR: stapler failed on the outer app" >&2; exit 1; }
 	@printf '[OK] nested stapled, outer re-sealed, re-notarised and stapled\n'
-	# The exclusion below MUST be the same predicate the Round 1 staple uses.
-	# If they drift, this either fails the cut for a bundle we deliberately did
-	# not staple, or silently stops requiring a ticket on one we did. They are
-	# two halves of one rule -- change both or neither.
-	#
-	# The excluded bundles are COUNTED and NAMED, not skipped quietly: a gate
-	# that can be emptied by an exclusion list has to say how much it excluded.
-	$(STEP) "Verifying every stapled .app in $(APP_PATH)"
+	$(STEP) "Verifying every .app in $(APP_PATH), including the nested upgrade payload"
 	# Same line-at-a-time read as Round 1, and for the same reason: a bundle
 	# name with a space split into two paths that do not exist, both of which
 	# then failed `stapler validate` and failed the cut.
-	@FAIL=0; EXCLUDED=0; CHECKED=0; \
+	@FAIL=0; CHECKED=0; \
 	VERIFY_LIST="$$(mktemp)"; \
 	printf '%s\n' "$(APP_PATH)" > "$$VERIFY_LIST"; \
 	find "$(APP_PATH)/Contents" -type d -name '*.app' 2>/dev/null >> "$$VERIFY_LIST"; \
 	while IFS= read -r app; do \
 	    [ -n "$$app" ] || continue; \
 	    REL="$${app#$(APP_PATH)/}"; \
-	    case "$$REL" in \
-	        *.app/Contents/Resources/*) \
-	            printf '  [expected-unstapled] %s\n' "$$REL"; \
-	            EXCLUDED=$$((EXCLUDED+1)); \
-	            continue;; \
-	    esac; \
 	    CHECKED=$$((CHECKED+1)); \
 	    if xcrun stapler validate "$$app" >/dev/null 2>&1; then \
 	        printf '  [OK] %s\n' "$$REL"; \
 	    else \
-	        printf '  [FAIL] %s -- ticket missing after staple\n' "$$REL" >&2; \
+	        printf '  [FAIL] %s -- ticket missing or invalid after staple\n' "$$REL" >&2; \
 	        FAIL=$$((FAIL+1)); \
 	    fi; \
 	done < "$$VERIFY_LIST"; \
 	rm -f "$$VERIFY_LIST"; \
-	printf '  %s bundle(s) required a ticket, %s deliberately excluded\n' "$$CHECKED" "$$EXCLUDED"; \
-	[ "$$CHECKED" -ge 3 ] || { \
-	    echo "ERROR: only $$CHECKED bundle(s) were ticket-checked -- expected at least 3" >&2; \
-	    echo "  (outer, Ostler.app, Contents/Resources/assistant-agent/OstlerAssistant.app)." >&2; \
-	    echo "  An exclusion has swallowed bundles that must carry tickets. DO NOT SHIP." >&2; \
+	printf '  %s bundle(s) required a ticket, none excluded\n' "$$CHECKED"; \
+	[ "$$CHECKED" -ge 4 ] || { \
+	    echo "ERROR: only $$CHECKED bundle(s) were ticket-checked -- expected at least 4" >&2; \
+	    echo "  (outer, Ostler.app, both assistant-agent/OstlerAssistant.app copies)." >&2; \
+	    echo "  Enumeration has missed a bundle that must carry a ticket. DO NOT SHIP." >&2; \
 	    exit 1; }; \
 	[ "$$FAIL" -eq 0 ] || { echo "ERROR: post-staple validate failed on $$FAIL bundle(s)" >&2; exit 1; }
 	$(STEP) "Re-verifying outer codesign after staple (--deep --strict)"

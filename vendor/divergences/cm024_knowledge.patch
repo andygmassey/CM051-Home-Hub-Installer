@@ -1,8 +1,6 @@
-diff --git a/ostler_knowledge/_vendor/ostler_usage_journal/usage_journal.py b/ostler_knowledge/_vendor/ostler_usage_journal/usage_journal.py
-index b3a451ab..47040ca9 100644
 --- a/ostler_knowledge/_vendor/ostler_usage_journal/usage_journal.py
 +++ b/ostler_knowledge/_vendor/ostler_usage_journal/usage_journal.py
-@@ -152,6 +152,7 @@ def record_usage(
+@@ -152,6 +152,7 @@
      session_id: str,
      *,
      journal_path: Optional[Path] = None,
@@ -10,7 +8,7 @@ index b3a451ab..47040ca9 100644
  ) -> bool:
      """Append one usage record to the cost journal.
  
-@@ -203,6 +204,11 @@ def record_usage(
+@@ -203,6 +204,11 @@
              "cost_usd": 0.0,
              "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
              "purpose": purpose,
@@ -22,7 +20,7 @@ index b3a451ab..47040ca9 100644
          },
      }
  
-@@ -406,6 +412,7 @@ class RollingUsageRecorder:
+@@ -406,6 +412,7 @@
                  purpose=self._purpose,
                  session_id=self._session_id,
                  journal_path=self._journal_path,
@@ -30,11 +28,9 @@ index b3a451ab..47040ca9 100644
              )
          except Exception:  # noqa: BLE001 - accounting must never raise
              logger.warning(
-diff --git a/ostler_knowledge/cli.py b/ostler_knowledge/cli.py
-index b0221ce0..28e3e5b2 100644
 --- a/ostler_knowledge/cli.py
 +++ b/ostler_knowledge/cli.py
-@@ -641,6 +641,17 @@ async def _run_embed(
+@@ -641,6 +641,17 @@
                  except (ValueError, TypeError):
                      pass
  
@@ -52,7 +48,7 @@ index b0221ce0..28e3e5b2 100644
              # Incremental mode: check if note should be processed
              if incremental_ingester:
                  if not incremental_ingester.should_process(note_id, updated_at or created_at, content):
-@@ -1351,7 +1362,7 @@ async def _run_remove_duplicates(
+@@ -1351,7 +1362,7 @@
      # Remove duplicates
      if verbose:
          # Set logging level to see individual deletions
@@ -61,11 +57,9 @@ index b0221ce0..28e3e5b2 100644
  
      removed = await remove_duplicates(
          qdrant_client,
-diff --git a/ostler_knowledge/ingestion/adapters/__init__.py b/ostler_knowledge/ingestion/adapters/__init__.py
-index fea70199..0e427281 100644
 --- a/ostler_knowledge/ingestion/adapters/__init__.py
 +++ b/ostler_knowledge/ingestion/adapters/__init__.py
-@@ -20,6 +20,7 @@ Register new adapters by adding ``"<name>": <Cls>`` to ``ADAPTERS``.
+@@ -20,6 +20,7 @@
  from .apple_notes import AppleNotesAdapter
  from .base import KnowledgeSourceAdapter, ParsedNote, RawNote
  from .evernote import EvernoteAdapter
@@ -73,7 +67,7 @@ index fea70199..0e427281 100644
  from .notion import NotionAdapter
  from .obsidian import ObsidianAdapter
  
-@@ -28,6 +29,7 @@ ADAPTERS: dict[str, type[KnowledgeSourceAdapter]] = {
+@@ -28,6 +29,7 @@
      "notion": NotionAdapter,
      "obsidian": ObsidianAdapter,
      "apple_notes": AppleNotesAdapter,
@@ -81,15 +75,12 @@ index fea70199..0e427281 100644
  }
  
  __all__ = [
-@@ -39,4 +41,5 @@ __all__ = [
+@@ -39,4 +41,5 @@
      "KnowledgeSourceAdapter",
      "ParsedNote",
      "RawNote",
 +    "RemindersAdapter",
  ]
-diff --git b/ostler_knowledge/ingestion/adapters/reminders.py b/ostler_knowledge/ingestion/adapters/reminders.py
-new file mode 100644
-index 00000000..ad42455a
 --- /dev/null
 +++ b/ostler_knowledge/ingestion/adapters/reminders.py
 @@ -0,0 +1,219 @@
@@ -312,11 +303,9 @@ index 00000000..ad42455a
 +            tags=tags,
 +            evernote_guid=_record_id(record),  # synthetic id; see module docstring
 +        )
-diff --git a/ostler_knowledge/ingestion/classifier.py b/ostler_knowledge/ingestion/classifier.py
-index 80b20c9b..9f0137e5 100644
 --- a/ostler_knowledge/ingestion/classifier.py
 +++ b/ostler_knowledge/ingestion/classifier.py
-@@ -298,11 +298,31 @@ class PrivacyClassifier:
+@@ -298,11 +298,31 @@
          prompt = self._build_classification_prompt(note)
  
          url = f"{self.ollama_host}/api/generate"
@@ -349,11 +338,9 @@ index 80b20c9b..9f0137e5 100644
          }
  
          try:
-diff --git a/ostler_knowledge/ingestion/importance_scorer.py b/ostler_knowledge/ingestion/importance_scorer.py
-index 914af097..1b35e023 100644
 --- a/ostler_knowledge/ingestion/importance_scorer.py
 +++ b/ostler_knowledge/ingestion/importance_scorer.py
-@@ -15,7 +15,7 @@ Usage:
+@@ -15,7 +15,7 @@
  import logging
  import re
  from dataclasses import dataclass
@@ -362,7 +349,7 @@ index 914af097..1b35e023 100644
  from typing import Dict, List, Optional, Set
  from urllib.parse import urlparse
  
-@@ -299,7 +299,21 @@ class ImportanceScorer:
+@@ -299,7 +299,21 @@
          if not timestamp:
              return 0.0
  
@@ -385,11 +372,9 @@ index 914af097..1b35e023 100644
          cutoff = now - timedelta(days=self.recency_years * 365)
  
          if timestamp > cutoff:
-diff --git a/ostler_knowledge/knowledge/email_summarizer.py b/ostler_knowledge/knowledge/email_summarizer.py
-index 014a7133..b45de8e9 100644
 --- a/ostler_knowledge/knowledge/email_summarizer.py
 +++ b/ostler_knowledge/knowledge/email_summarizer.py
-@@ -270,6 +270,26 @@ class EmailSummarizer:
+@@ -270,6 +270,26 @@
          """Call Ollama API for completion."""
          url = f"{self.ollama_host}/api/generate"
  
@@ -416,7 +401,7 @@ index 014a7133..b45de8e9 100644
          payload = {
              "model": self.model,
              "prompt": prompt,
-@@ -277,6 +297,7 @@ class EmailSummarizer:
+@@ -277,6 +297,7 @@
              "options": {
                  "temperature": 0.3,  # Lower for more consistent extraction
                  "num_predict": 1024,  # Limit response length
@@ -424,9 +409,6 @@ index 014a7133..b45de8e9 100644
              },
          }
  
-diff --git b/ostler_knowledge/ollama_user_active.py b/ostler_knowledge/ollama_user_active.py
-new file mode 100644
-index 00000000..9cafb3b9
 --- /dev/null
 +++ b/ostler_knowledge/ollama_user_active.py
 @@ -0,0 +1,138 @@
@@ -568,3 +550,55 @@ index 00000000..9cafb3b9
 +    if value < _MIN_NUM_CTX:
 +        return default
 +    return value
+--- a/ostler_knowledge/storage/qdrant_store.py
++++ b/ostler_knowledge/storage/qdrant_store.py
+@@ -37,6 +37,11 @@
+     metadata: Dict[str, Any]
+ 
+ 
++# Per-chunk upsert: attempts, and the first back-off (doubling).
++UPSERT_ATTEMPTS = 3
++UPSERT_RETRY_BASE_S = 1.0
++
++
+ class QdrantStore:
+     """
+     Vector store using Qdrant for Evernote knowledge.
+@@ -252,16 +257,27 @@
+             "content_hash": content_hash,
+         }
+ 
+-        try:
+-            count = await self.upsert_vectors(
+-                vectors=[vector],
+-                payloads=[payload],
+-                ids=[point_id],
+-            )
+-            return count > 0
+-        except Exception as e:
+-            logger.error(f"Failed to upsert chunk: {e}")
+-            return False
++        # A transient store error (a timeout under load) used to drop the
++        # chunk for good: walk v1.0.122 on Mini16 logged "Failed to upsert
++        # chunk: timed out" once and the import wrote 17999 of 18000. The
++        # point id is deterministic, so a retry is idempotent.
++        import asyncio
++        last: Optional[Exception] = None
++        for attempt in range(UPSERT_ATTEMPTS):
++            try:
++                count = await self.upsert_vectors(
++                    vectors=[vector],
++                    payloads=[payload],
++                    ids=[point_id],
++                )
++                return count > 0
++            except Exception as e:  # noqa: BLE001 - logged, retried, then reported
++                last = e
++                if attempt + 1 < UPSERT_ATTEMPTS:
++                    logger.warning(f"Upsert chunk attempt {attempt + 1} failed ({e}); retrying")
++                    await asyncio.sleep(UPSERT_RETRY_BASE_S * (2 ** attempt))
++        logger.error(f"Failed to upsert chunk: {last}")
++        return False
+ 
+     async def search(
+         self,

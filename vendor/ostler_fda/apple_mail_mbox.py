@@ -150,7 +150,7 @@ CHECKPOINT_SCHEMA_VERSION = 2
 BACKWARD_CHUNK_DAYS = 30
 
 # Default initial-tick window when the operator does not pass
-# --backfill-days explicitly. Per Andy's #48 review comment
+# --backfill-days explicitly. Per the owner's #48 review comment
 # (2026-05-01) we ship 365 so day-1 wiki has a year of context.
 DEFAULT_INITIAL_BACKFILL_DAYS = 365
 
@@ -592,7 +592,7 @@ def emit_mbox(
     """Walk Apple Mail, append fresh messages to ``output_path``, return count.
 
     Implements the two-checkpoint progressive-backfill model from
-    Andy's #48 review (2026-05-01):
+    The owner's #48 review (2026-05-01):
 
     - Forward sweep: emit messages with ``received_at > newest_processed``.
     - Backward sweep: while ``oldest_processed`` has not crossed
@@ -708,7 +708,7 @@ def emit_mbox(
     # the clamp branch or the v1 upgrade branch), we skip the
     # backward sweep so the first tick after seeding emits only
     # the forward window. The backward crawl starts on tick 2 --
-    # this matches Andy's spec: "Initial tick on a clean install:
+    # this matches the owner's spec: "Initial tick on a clean install:
     # ingest the last 365 days (sets oldest_processed to ~1 year
     # ago)" -- oldest_processed lands AT the boundary, the next
     # tick advances it.
@@ -806,7 +806,18 @@ def emit_mbox(
     backward: list[EmlxMeta] = []
     new_oldest_edge = oldest_edge
     if not backfill_complete and oldest_edge is not None and not is_seeding_tick:
-        chunk_floor = oldest_edge - _days(backfill_chunk_days)
+        # Step to the next OLDER message actually present, not blindly one
+        # fixed chunk back: a single mis-dated header (a 1970 epoch Date is
+        # real) used to cost ~56 years of EMPTY 30-day chunks, one tick each.
+        # The chunk is `backfill_chunk_days` wide measured from the newest
+        # message older than the edge, so every backward tick carries at least
+        # one message and the sweep ends when none older remains.
+        older = [p.received_at for p in discovered
+                 if p.received_at is not None and p.received_at < oldest_edge]
+        if older:
+            chunk_floor = max(older) - _days(backfill_chunk_days)
+        else:
+            chunk_floor = oldest_edge
         backward = [
             p for p in discovered
             if p.received_at is not None
@@ -856,7 +867,11 @@ def emit_mbox(
         and oldest_edge is not None
         and (
             mailbox_floor is None
-            or (new_oldest_edge is not None and new_oldest_edge <= mailbox_floor)
+            or new_oldest_edge is None
+            or not any(
+                p.received_at is not None and p.received_at < new_oldest_edge
+                for p in discovered
+            )
         )
     ):
         new_backfill_complete = True
@@ -1076,7 +1091,7 @@ def _build_parser():
             "--backfill-chunk-days. Avoids gigabyte-scale initial "
             "ingest on a fresh install. Default: no clamp; the "
             "LaunchAgent wrapper passes "
-            f"{DEFAULT_INITIAL_BACKFILL_DAYS} per Andy's #48 review."
+            f"{DEFAULT_INITIAL_BACKFILL_DAYS} per the owner's #48 review."
         ),
     )
     parser.add_argument(

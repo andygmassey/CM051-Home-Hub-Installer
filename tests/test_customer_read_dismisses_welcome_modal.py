@@ -15,6 +15,8 @@ Cases:
   3. no modal (control): the click succeeds, nothing else happens.
   4. modal with no known button: fails LOUD, naming the cause (not a 30 s timeout).
   5. modal whose button does not close it: fails LOUD ("still open").
+  6. modal appears after the first dismissal check: retry dismisses it through
+     its real button, then navigation lands. Hub navigation uses the same helper.
 
 CUSTOMER_READ_SUBJECT=<path> points at another copy of customer_read.py (the trial
 tree's copy gives RED: case 1 and 2 time out on 'intercepts pointer events').
@@ -38,6 +40,11 @@ spec = importlib.util.spec_from_file_location("customer_read_subject", SUBJ)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
+HUB_SUBJ = os.environ.get("HUB_SCREENS_SUBJECT") or os.path.join(HERE, "..", "scripts", "box_walk_probes", "lib", "hub_screens.py")
+hub_spec = importlib.util.spec_from_file_location("hub_screens_subject", HUB_SUBJ)
+hub_mod = importlib.util.module_from_spec(hub_spec)
+hub_spec.loader.exec_module(hub_mod)
+
 NAV = '<nav><a id="home" href="#went" onclick="window.__went=true">Home</a></nav>'
 COVER = ('<div role="dialog" aria-modal="true" aria-labelledby="governor-welcome-title" '
          'style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:1000;background:rgba(0,0,0,.35)">'
@@ -55,6 +62,8 @@ PAGES = {
     "none": "<!doctype html><body>" + NAV,
     "unknown_button": "<!doctype html><body>" + NAV + COVER + H1 + '<button>Whatever</button>' + END,
     "stuck": "<!doctype html><body>" + NAV + COVER + H1 + '<button onclick="window.__closedBy=\'stuck\'">Not now</button>' + END,
+    "delayed": "<!doctype html><body>" + NAV.replace('id="home"', 'id="home" style="visibility:hidden"') + '<script>setTimeout(() => { document.body.insertAdjacentHTML("beforeend", ' + repr(COVER + H1 + NOTNOW + END) + '); }, 200); setTimeout(() => { document.getElementById("home").style.visibility="visible"; }, 300);</script>',
+    "covered": "<!doctype html><body>" + NAV + '<div style="position:fixed;inset:0;z-index:1000">Synthetic blocker</div>',
 }
 
 fail = 0
@@ -76,6 +85,26 @@ def run(page, out, key):
         return str(exc)
 
 
+def run_hub(page, out, key):
+    page.set_content(PAGES[key])
+    page.wait_for_timeout(150)
+    try:
+        console = ["error: /wiki/s/synthetic-session/?token=synthetic-token",
+                   "pageerror: /People/synthetic-person/"]
+        hub_mod.click_navigation(page, "a#home", out, key, console, timeout_ms=2500)
+        return ""
+    except Exception as exc:
+        return str(exc)
+
+
+scrubbed = getattr(mod, "click_error_text", str)(RuntimeError(
+    '/wiki/s/synthetic-session/ and /People/synthetic-person/?token=synthetic-token'))
+check("full click errors redact sessions, person slugs and URL tokens",
+      "synthetic-session" not in scrubbed and "synthetic-person" not in scrubbed
+      and "synthetic-token" not in scrubbed and "/wiki/s/<redacted>/" in scrubbed,
+      scrubbed)
+
+
 with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
     try:
         browser = pw.chromium.launch(headless=True)
@@ -95,6 +124,11 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
     check("only the corner X present: the nav click succeeds", err == "", err)
     check("only the corner X present: dismissed through 'Close welcome'", page.evaluate("window.__closedBy") == "x")
 
+    err = run(page, out, "delayed")
+    check("delayed modal: the nav click succeeds", err == "", err)
+    check("delayed modal: dismissed through its real 'Not now' button and nav landed",
+          page.evaluate("window.__closedBy") == "notnow" and page.evaluate("window.__went === true"))
+
     err = run(page, out, "none")
     check("control, no modal: the nav click succeeds", err == "", err)
     check("control, no modal: the click landed", page.evaluate("window.__went === true"))
@@ -106,7 +140,36 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
 
     err = run(page, out, "stuck")
     check("modal that does not close fails loud ('still open')", "still open" in err, err)
+
+    err = run_hub(page, out, "none")
+    check("navigation diagnostics preserve the no-modal click", err == "", err)
+    err = run_hub(page, out, "covered")
+    error_path = os.path.join(out, "covered-error.txt")
+    shot_path = os.path.join(out, "cr-click-timeout-covered.png")
+    console_path = os.path.join(out, "cr-click-timeout-covered-console.txt")
+    check("covered navigation names the full error file", error_path in err, err)
+    check("covered navigation writes full error, screenshot and console evidence",
+          all(os.path.isfile(p) for p in (error_path, shot_path, console_path)))
+    if os.path.isfile(error_path):
+        full_error = open(error_path, encoding="utf-8").read()
+        check("full navigation error keeps the timeout and covering element",
+              "Timeout 2500ms exceeded" in full_error and "covered_by=div" in full_error,
+              full_error)
+    if os.path.isfile(console_path):
+        console_evidence = open(console_path, encoding="utf-8").read()
+        check("console and pageerror evidence redact sessions, tokens and person slugs",
+              "synthetic-session" not in console_evidence
+              and "synthetic-token" not in console_evidence
+              and "synthetic-person" not in console_evidence
+              and "/wiki/s/<redacted>/" in console_evidence
+              and "/People/<redacted>/" in console_evidence,
+              console_evidence)
     browser.close()
+
+hub_source = open(HUB_SUBJ, encoding="utf-8").read()
+nav_source = hub_source.split("def nav(", 1)[1].split("# -- wiki", 1)[0]
+check("hub screen navigation uses the diagnostic wrapper",
+      "click_navigation(page," in nav_source)
 
 print("%s" % ("FAIL" if fail else "all hold"))
 sys.exit(1 if fail else 0)

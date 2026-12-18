@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
-# derived_preferences_reach_digest_and_tool -- do derived preferences ("What you
-# like") reach the assistant's always-on digest AND the assistant's tool?
+# derived_preferences_reach_digest_and_tool -- prove the enabled route/digest/tool
+# chain, or prove all three disclose this release's disabled configuration.
 # (smart-prefs, v1.0.117)
 #
-# The derive engine writes pwg:DerivedPreference nodes; the Hub serves them at
-# /api/v1/preferences/derived, which the assistant's pwg_derived_preferences
-# tool reads. Three assertions, graded by lib/derived_preferences_reach.py from
-# yes/no facts and counts only:
-#   (route)  the route serves at least one derived preference, not degraded;
-#   (digest) CONTEXT.md's Preferences section names a served derived label;
-#   (tool)   asked what the owner likes, the assistant names a served label.
-# Runs after hydration and the derive pass the import kicks. No derived store
-# means (digest) and (tool) are CANNOT-RUN. Labels and prose never leave the box.
+# lib/derived_preferences_reach.py grades yes/no facts and counts only. Enabled
+# boxes must serve and name a derived label. Disabled boxes must return an
+# explicit empty route, the disabled digest line and no invented preference.
+# Labels and prose never leave the box.
 #
 # WALK_READ_ONLY: GETs one Hub route, reads CONTEXT.md, and asks the assistant
 # one question (a chat turn, which the owner-digest probe also makes).
@@ -19,7 +14,7 @@ set -u
 . "$(dirname "$0")/../lib/probe.sh"
 
 PROBE_NAME="derived_preferences_reach_digest_and_tool"
-PROBE_QUESTION="after hydration and a derive pass, does /api/v1/preferences/derived serve a derived preference, does CONTEXT.md's Preferences section name one, and does the assistant name one when asked what the owner likes?"
+PROBE_QUESTION="does the enabled route/digest/tool chain serve and name derived preferences, or do all three explicitly disclose this release's disabled state without inventing preferences?"
 
 _HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -52,9 +47,9 @@ run_probe() {
     probe_examined "${n}" "derived-preference assertions"
     [ "${n}" -gt 0 ] || probe_fail "the derived-preference judge printed no assertion; a silent probe is not a pass"
     case "${rc}" in
-        0)  probe_pass "derived preferences are served, in the digest, and named by the assistant" ;;
+        0)  probe_pass "the enabled derived-preference chain or the honest disabled disclosure holds on every surface" ;;
         78) probe_cannot_run "a derived-preference assertion could not be measured (see the CANNOT lines above)" ;;
-        *)  probe_fail "derived preferences do not reach the digest or the assistant tool (see the FAIL lines above)" ;;
+        *)  probe_fail "the enabled derived-preference chain or the honest disabled disclosure does not hold (see the FAIL lines above)" ;;
     esac
 }
 
