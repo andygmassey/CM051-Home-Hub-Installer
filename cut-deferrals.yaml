@@ -48,6 +48,12 @@ pr_exemptions:
     bulk_renewal: true
     bulk_renewal_group: "v1.0.137-pr-age-20261218"
 
+  # AM delegated attribution 2026-12-24: targeted new-arrival deferral, not a
+  # bulk renewal. The dependency PR stays unmerged and outside the frozen cut.
+  - ref: "ostler-assistant#805"
+    reason: "Declared post-tag dependency-batch deferral. This is untriaged dependency content, not approved or merged, and no dependency change is authorised mid-cut."
+    review_by: 2027-01-18
+
   # AM attribution 2026-12-08 (owner ruling, candidate refusal remediation):
   # AM disposition: DO NOT MERGE until full CLEAN walk and the owner's written go.
   - ref: "CM051-Home-Hub-Installer#3676"
