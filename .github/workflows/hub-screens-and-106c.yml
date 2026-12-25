@@ -45,6 +45,7 @@ on:
       - 'tests/test_vendored_cm059_slow_hub_keeps_last_good.py'
       - 'tests/test_hub_interest_card_shows_a_handle_as_at_handle.py'
       - 'tests/test_hub_screens_real_person_name_never_printed.py'
+      - 'tests/test_hub_screens_signed_wiki_frame.py'
       - 'scripts/box_walk_probes/lib/owner_digest.py'
       - 'scripts/box_walk_probes/fixtures/owner_digest/**'
       - 'scripts/box_walk_probes/lib/owner_employer_seed.sh'
@@ -213,6 +214,9 @@ jobs:
       - name: A real person's name never reaches the screens probe's output or record (DMG #23)
         if: always()
         run: python3 tests/test_hub_screens_real_person_name_never_printed.py
+      - name: The signed wiki iframe is recognised after its final URL becomes /wiki
+        if: always()
+        run: python3 tests/test_hub_screens_signed_wiki_frame.py
       - name: The Hub interest card shows a handle as @handle, and the judge accepts only that
         if: always()
         run: python3 tests/test_hub_interest_card_shows_a_handle_as_at_handle.py

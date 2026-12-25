@@ -3989,15 +3989,6 @@ def ingest_people_to_qdrant(fda_dir: Optional[Path] = None) -> dict:
     """
     try:
         people = _load_people_from_oxigraph()
-        # Notification and organisation senders are not people: removed BEFORE
-        # the projection, so they are never embedded (and the prune below
-        # removes any point they already had). Counts only, never names.
-        _svc_skipped = [p for p in people if service_sender_reason(p.get("display_name") or "", p.get("phones"), p.get("emails")) is not None]
-        if _svc_skipped:
-            logger.info("People: %d notification or organisation sender rows left out of the people index",
-                        len(_svc_skipped))
-        _svc_names = set(id(p) for p in _svc_skipped)
-        people = [p for p in people if id(p) not in _svc_names]
     except Exception as exc:
         logger.warning(
             "People: Oxigraph query failed: %s", type(exc).__name__,

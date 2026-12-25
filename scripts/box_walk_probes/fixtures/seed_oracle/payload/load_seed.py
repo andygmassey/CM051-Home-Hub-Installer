@@ -28,6 +28,9 @@ retrieves via /people/context instead. This loader does the same.
 
 WHAT THIS LOADER DOES
 
+  Every request declares X-Ostler-Destination: owner_own_brief alongside the
+  service token; an undeclared request is refused by the current privacy gate.
+
   1. POST /api/v1/memory/assert  {subject, fact_text, asserted_via}
      with the service token. The API mints `<person> a pwg:Person ;
      pwg:displayName ; pwg:source "user_asserted"` and a `pwg:PersonFact`
@@ -123,7 +126,8 @@ def api(base, token, method, path, body=None, timeout=15.0):
     """One request. Returns (status, parsed_json_or_None, raw_text).
     Transport failure -> CANNOT-RUN here: it is never evidence about the graph."""
     data = None
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json",
+               "X-Ostler-Destination": "owner_own_brief"}
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
@@ -305,7 +309,11 @@ def self_test():
             ok = self.headers.get("Authorization") == f"Bearer {TOKEN}" and self.mode != "reject_token"
             if not ok:
                 self._send(401, {"error": "Unauthorized: missing or invalid service token"})
-            return ok
+                return False
+            if self.headers.get("X-Ostler-Destination") != "owner_own_brief":
+                self._send(403, {"error": "owner destination not declared"})
+                return False
+            return True
 
         def do_POST(self):
             if not self._authed():
@@ -383,6 +391,17 @@ def self_test():
         any("cable engineer at example.com" in s for s in Stub.asserted), repr(Stub.asserted))
     arm("the loader read the values back and printed them (predicate carries content, not a label)",
         "fact: 'Works as a submarine cable engineer at example.com.'" in out, out[-400:])
+
+    undeclared = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/v1/people/context?name=Jane+Doe",
+        headers={"Authorization": f"Bearer {TOKEN}"})
+    try:
+        with urllib.request.urlopen(undeclared, timeout=5) as response:
+            undeclared_status = response.status
+    except urllib.error.HTTPError as exc:
+        undeclared_status = exc.code
+    arm("an authenticated but undeclared request is refused, not served",
+        undeclared_status == 403, f"HTTP {undeclared_status}")
 
     rc, out = run("fact_missing", fxpath)
     arm("MUST-FAIL: context resolves the person but facts[] lacks the fact -> exit 1, not 0",

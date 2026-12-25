@@ -1,8 +1,9 @@
-diff --git a/__init__.py b/__init__.py
-index c476f4f6..2ba15f0f 100644
 --- a/__init__.py
 +++ b/__init__.py
-@@ -10,7 +10,7 @@ process``). CM048 then emits the four artefacts under
+@@ -7,10 +7,10 @@
+ sessions, renders a cleaned transcript plus metadata, and hands each
+ session to the CM048 ConversationBundle processor (``pwg-convo
+ process``). CM048 then emits the four artefacts under
 -``~/Documents/Ostler/Conversations/<date>/<slug>-<short-id>/``.
 +``~/Ostler/Conversations/<date>/<slug>-<short-id>/``.
  
@@ -12,11 +13,9 @@ index c476f4f6..2ba15f0f 100644
  setup; the product reads chat.db directly under FDA on the single
  Hub Mac.
  """
-diff --git a/bin/imessage-bundle-tick.sh b/bin/imessage-bundle-tick.sh
-index 89eedd07..2cb818bb 100755
 --- a/bin/imessage-bundle-tick.sh
 +++ b/bin/imessage-bundle-tick.sh
-@@ -21,12 +21,371 @@ SOURCE_DIR="${OSTLER_SOURCE_DIR:-OSTLER_SOURCE_DIR_PLACEHOLDER}"
+@@ -21,12 +21,371 @@
  SINCE_DAYS="${OSTLER_IMESSAGE_SINCE_DAYS:-30}"
  USER_NAME="${OSTLER_USER_DISPLAY_NAME:-You}"
  
@@ -389,12 +388,9 @@ index 89eedd07..2cb818bb 100755
 +    esac
 +fi
 +exit "$_pipeline_rc"
-diff --git b/catchup.py b/catchup.py
-new file mode 100644
-index 00000000..c6ae27fc
 --- /dev/null
 +++ b/catchup.py
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,302 @@
 +"""Full-history catch-up for iMessage bundles (v1.0.108, catch-up 2/6).
 +
 +The forward feed (``pipeline.process_imessage``) only looks at chats active
@@ -597,6 +593,13 @@ index 00000000..c6ae27fc
 +                                     bool(row and row["style"] == 43))
 +        return self._chat_meta[guid]
 +
++    def _members(self, conn, guid):
++        """Every handle in the chat (chat_handle_join), for the thread key."""
++        rows = conn.execute(
++            "SELECT h.id AS id FROM chat c JOIN chat_handle_join chj ON chj.chat_id = c.ROWID "
++            "JOIN handle h ON h.ROWID = chj.handle_id WHERE c.guid = ?", (guid,)).fetchall()
++        return [r["id"] for r in rows if r["id"]]
++
 +    def next_batch(self, cursor, limit):
 +        conn = _connect_ro(self.db_path)
 +        try:
@@ -635,8 +638,13 @@ index 00000000..c6ae27fc
 +            conn.close()
 +
 +        msgs = [m for m in (_row_to_message(r, guid) for r in reversed(rows)) if m is not None]
++        conn = _connect_ro(self.db_path)
++        try:
++            members = self._members(conn, guid)
++        finally:
++            conn.close()
 +        sessions = thread_messages(guid, msgs, is_group=is_group, display_name=display_name,
-+                                   gap=self.session_gap)
++                                   gap=self.session_gap, members=members)
 +        if nxt is None:
 +            del chats[guid]
 +        else:
@@ -685,10 +693,17 @@ index 00000000..c6ae27fc
 +    contacts = os.environ.get("OSTLER_CONTACTS", "").strip()
 +    return [IMessageCatchup(db_path=Path(db) if db else None,
 +                            contacts_path=Path(contacts) if contacts else None)]
-diff --git a/launchd/com.creativemachines.ostler.imessage-bundle.plist b/launchd/com.creativemachines.ostler.imessage-bundle.plist
-index c17b6327..946b753c 100644
 --- a/launchd/com.creativemachines.ostler.imessage-bundle.plist
 +++ b/launchd/com.creativemachines.ostler.imessage-bundle.plist
+@@ -11,7 +11,7 @@
+         threads recent messages into conversation sessions, and hands
+         each new session to CM048's pwg-convo processor, which emits
+         the four artefacts under
+-        ~/Documents/Ostler/Conversations/<date>/<slug>-<short-id>/.
++        ~/Ostler/Conversations/<date>/<slug>-<short-id>/.
+ 
+         Pieces:
+           1. services/imessage_source/ is the threader + dispatcher.
 @@ -36,8 +36,9 @@
  
      <key>ProgramArguments</key>
@@ -773,11 +788,18 @@ index c17b6327..946b753c 100644
      </dict>
  
      <key>ProcessType</key>
-diff --git a/pipeline.py b/pipeline.py
-index 8efa7323..5c8ba376 100644
 --- a/pipeline.py
 +++ b/pipeline.py
-@@ -34,6 +34,7 @@ import os
+@@ -10,7 +10,7 @@
+   3. Renders the cleaned transcript + builds the CM048 metadata dict.
+   4. Invokes ``pwg-convo process <transcript> <metadata>`` so CM048
+      emits the four artefacts under
+-     ``~/Documents/Ostler/Conversations/<date>/<slug>-<short-id>/``.
++     ``~/Ostler/Conversations/<date>/<slug>-<short-id>/``.
+ 
+ CM048 owns classification, enrichment, the L3 short-circuit, and the
+ four-artefact write. This module only produces transcript + metadata
+@@ -34,6 +34,7 @@
  import subprocess
  import sys
  import tempfile
@@ -785,7 +807,7 @@ index 8efa7323..5c8ba376 100644
  from datetime import timedelta
  from pathlib import Path
  from typing import Callable, Optional
-@@ -49,6 +50,91 @@ from .threader import (
+@@ -49,6 +50,91 @@
  logger = logging.getLogger(__name__)
  
  
@@ -877,11 +899,12 @@ index 8efa7323..5c8ba376 100644
  # Engine-zone state under ~/.ostler/ (two-zone architecture). The
  # watermark records the highest message ROWID processed per chat.
  def _default_state_dir() -> Path:
-@@ -159,17 +245,276 @@ def _dispatch_to_cm048(
+@@ -159,17 +245,276 @@
              metadata["conversation_id"],
              " ".join(pwg_convo_cmd),
          )
 -        proc = subprocess.run(cmd, capture_output=True, text=True)
+-        if proc.returncode != 0:
 +        started = time.monotonic()
 +        try:
 +            proc = subprocess.run(
@@ -897,12 +920,13 @@ index 8efa7323..5c8ba376 100644
 +            # the machine reboots. Abandon this one document and let the
 +            # caller move on -- the watermark is left untouched, so the
 +            # next tick retries it.
-+            logger.error(
+             logger.error(
+-                "pwg-convo failed for %s (rc=%d): %s",
 +                "pwg-convo TIMED OUT for %s after %ss; abandoning this "
 +                "document and continuing. Raise or disable the ceiling "
 +                "with OSTLER_DISPATCH_TIMEOUT_SECS. Last output before the "
 +                "kill: %s",
-+                metadata["conversation_id"],
+                 metadata["conversation_id"],
 +                exc.timeout,
 +                # v1018-D032. TimeoutExpired carries what was captured
 +                # before the kill, and for a wedged document that tail is
@@ -913,16 +937,15 @@ index 8efa7323..5c8ba376 100644
 +            )
 +            return DISPATCH_TIMEOUT_RC
 +        elapsed = time.monotonic() - started
-         if proc.returncode != 0:
-             logger.error(
--                "pwg-convo failed for %s (rc=%d): %s",
++        if proc.returncode != 0:
++            logger.error(
 +                "pwg-convo failed for %s after %.1fs (rc=%d): %s",
-                 metadata["conversation_id"],
++                metadata["conversation_id"],
 +                elapsed,
                  proc.returncode,
 -                proc.stderr.strip()[:500],
 +                _stderr_excerpt(proc.stderr),
-+            )
+             )
 +        else:
 +            # v1018-D021. The ONLY per-document timing that survives a
 +            # successful dispatch. capture_output=True discards pwg-convo's
@@ -936,10 +959,10 @@ index 8efa7323..5c8ba376 100644
 +                "pwg-convo completed %s in %.1fs",
 +                metadata["conversation_id"],
 +                elapsed,
-             )
++            )
          return proc.returncode
- 
- 
++
++
 +# --- Reply-debt snapshot (CM051 #30 studio29 finding) --------------------
 +#
 +# The Hub's reply-debt endpoint (ical-server, /api/v1/reply-debt) used to
@@ -1125,7 +1148,7 @@ index 8efa7323..5c8ba376 100644
 +
 +    def measure(cs):
 +        return sum(int(c.message_count or 0) for c in cs), len(cs)
-+
+ 
 +    msgs, convs = measure(conversations)
 +    if msgs >= FIRST_WINDOW_MIN_MESSAGES or convs >= FIRST_WINDOW_MIN_CONVERSATIONS:
 +        state["first_window"] = {"days": since_days, "result": "kept"}
@@ -1152,12 +1175,12 @@ index 8efa7323..5c8ba376 100644
 +    logger.info("[first-window] imessage-bundle %s: default %dd -> %dd: %d messages, %d conversations",
 +                result, since_days, days, msgs, convs)
 +    return conversations
-+
+ 
 +
  def process_imessage(
      *,
      db_path: Optional[Path] = None,
-@@ -180,9 +525,15 @@ def process_imessage(
+@@ -180,9 +525,15 @@
      pwg_convo_cmd: Optional[list[str]] = None,
      state_path: Optional[Path] = None,
      dry_run: bool = False,
@@ -1173,7 +1196,7 @@ index 8efa7323..5c8ba376 100644
      Returns a summary dict: threads scanned, sessions dispatched,
      sessions skipped (already processed), failures.
      """
-@@ -195,7 +546,17 @@ def process_imessage(
+@@ -195,7 +546,17 @@
      privacy_map = _load_privacy_map(contacts_path)
      name_for_handle = _name_resolver(contacts)
  
@@ -1191,7 +1214,7 @@ index 8efa7323..5c8ba376 100644
  
      scanned = dispatched = skipped = failed = 0
      for convo in conversations:
-@@ -205,6 +566,10 @@ def process_imessage(
+@@ -205,6 +566,10 @@
              continue
          prev_watermark = watermarks.get(convo.chat_id, -1)
          max_rowid = prev_watermark
@@ -1202,7 +1225,15 @@ index 8efa7323..5c8ba376 100644
  
          sessions = thread_messages(
              convo.chat_id,
-@@ -251,9 +616,33 @@ def process_imessage(
+@@ -212,6 +577,7 @@
+             is_group=convo.is_group,
+             display_name=convo.display_name,
+             gap=session_gap,
++            members=convo.participants,
+         )
+         for session in sessions:
+             session_max = max(m.rowid for m in session.messages)
+@@ -251,10 +617,34 @@
                  dispatched += 1
              else:
                  failed += 1
@@ -1211,7 +1242,7 @@ index 8efa7323..5c8ba376 100644
 -                max_rowid = min(max_rowid, session_max - 1)
 +                if first_failed_rowid is None or session_max < first_failed_rowid:
 +                    first_failed_rowid = session_max
-+
+ 
 +        # Cap the watermark BELOW the earliest failure in this chat.
 +        #
 +        # 2026-08-08: this used to claw back inline --
@@ -1236,10 +1267,11 @@ index 8efa7323..5c8ba376 100644
 +        # few already-successful sessions on the next tick is cheap and
 +        # idempotent; losing a conversation forever is neither.
 +        max_rowid = cap_watermark(max_rowid, first_failed_rowid)
- 
++
          if not dry_run and max_rowid > prev_watermark:
              watermarks[convo.chat_id] = max_rowid
-@@ -267,7 +656,17 @@ def process_imessage(
+ 
+@@ -267,7 +657,17 @@
          "sessions_skipped": skipped,
          "sessions_failed": failed,
      }
@@ -1258,7 +1290,7 @@ index 8efa7323..5c8ba376 100644
      return summary
  
  
-@@ -285,6 +684,20 @@ def _resolve_pwg_convo_cmd() -> list[str]:
+@@ -285,6 +685,20 @@
      return ["pwg-convo"]
  
  
@@ -1279,11 +1311,9 @@ index 8efa7323..5c8ba376 100644
  def run(argv: Optional[list[str]] = None) -> int:
      parser = argparse.ArgumentParser(
          prog="cm040-imessage-source",
-diff --git a/reader.py b/reader.py
-index e3d6f7bd..32dded03 100644
 --- a/reader.py
 +++ b/reader.py
-@@ -29,6 +29,56 @@ from typing import Optional
+@@ -29,13 +29,128 @@
  
  logger = logging.getLogger(__name__)
  
@@ -1340,10 +1370,10 @@ index e3d6f7bd..32dded03 100644
  MAC_EPOCH_OFFSET = 978307200  # 2001-01-01T00:00:00Z in Unix seconds
  DEFAULT_CHAT_DB = Path.home() / "Library" / "Messages" / "chat.db"
  
-@@ -36,6 +86,71 @@ DEFAULT_CHAT_DB = Path.home() / "Library" / "Messages" / "chat.db"
+ # chat.style values: 43 = group, 45 = individual (1:1).
  _CHAT_STYLE_GROUP = 43
- 
- 
++
++
 +# ---------------------------------------------------------------------------
 +# The assistant's own sends are not the owner's words.
 +#
@@ -1376,8 +1406,8 @@ index e3d6f7bd..32dded03 100644
 +# ---------------------------------------------------------------------------
 +ASSISTANT_SEND_PREFIX = "\U0001F916"  # robot face, the identity prefix
 +ASSISTANT_SEND_MARKER = "\u2063\u2064\u2063"  # invisible sep, plus, sep
-+
-+
+ 
+ 
 +def _owner_sent(row) -> bool:
 +    """Was this row sent from the owner's own account?
 +
@@ -1412,7 +1442,7 @@ index e3d6f7bd..32dded03 100644
  @dataclass
  class Conversation:
      """A conversation thread (1:1 or group)."""
-@@ -85,7 +200,28 @@ def _connect_ro(db_path: Path) -> sqlite3.Connection:
+@@ -85,7 +200,28 @@
      try:
          conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
      except sqlite3.OperationalError as exc:
@@ -1442,7 +1472,7 @@ index e3d6f7bd..32dded03 100644
              raise PermissionError(
                  "Cannot read iMessage history. Grant Full Disk Access "
                  "to the Ostler Hub in System Settings > Privacy & "
-@@ -134,6 +270,7 @@ def extract_conversations(
+@@ -134,6 +270,7 @@
              (min_messages,),
          ).fetchall()
      except sqlite3.OperationalError as exc:
@@ -1450,7 +1480,7 @@ index e3d6f7bd..32dded03 100644
          logger.error("Failed to query iMessage conversations: %s", exc)
          return []
      finally:
-@@ -193,7 +330,11 @@ def extract_messages(
+@@ -193,7 +330,11 @@
                  m.date                     AS date,
                  m.cache_has_attachments    AS has_attachment,
                  m.service                  AS service,
@@ -1463,7 +1493,7 @@ index e3d6f7bd..32dded03 100644
              FROM message m
              JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
              JOIN chat c                ON c.ROWID = cmj.chat_id
-@@ -205,15 +346,20 @@ def extract_messages(
+@@ -205,15 +346,20 @@
              (chat_id, limit),
          ).fetchall()
      except sqlite3.OperationalError as exc:
@@ -1484,7 +1514,7 @@ index e3d6f7bd..32dded03 100644
          out.append(
              Message(
                  rowid=row["rowid"],
-@@ -226,5 +372,9 @@ def extract_messages(
+@@ -226,5 +372,9 @@
                  service=(row["service"] or "iMessage"),
              )
          )
@@ -1494,69 +1524,42 @@ index e3d6f7bd..32dded03 100644
 +        )
      out.reverse()  # chronological
      return out
-diff --git b/tests/test_watermark_cap.py b/tests/test_watermark_cap.py
-new file mode 100644
-index 00000000..5ef23dec
---- /dev/null
-+++ b/tests/test_watermark_cap.py
-@@ -0,0 +1,60 @@
-+"""The watermark must never advance past a failed session.
-+
-+If it does, the next tick's `session_max <= prev_watermark` check treats the
-+failed conversation as already processed and it is dropped for good -- the
-+.208 box-walk symptom: `sessions_failed: 1`, tick reported complete,
-+conversation never in the graph.
-+"""
-+import pathlib
-+import sys
-+
-+# pipeline.py uses relative imports, so it must be imported as a package
-+# member -- put the package's PARENT on the path, not the package itself.
-+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-+from imessage_source.pipeline import cap_watermark  # noqa: E402
-+
-+
-+class TestNoFailures:
-+    def test_a_clean_run_advances_normally(self):
-+        assert cap_watermark(200, None) == 200
-+
-+    def test_it_does_not_invent_progress(self):
-+        assert cap_watermark(-1, None) == -1
-+
-+
-+class TestAFailureHoldsTheLine:
-+    def test_the_watermark_stops_below_the_failure(self):
-+        assert cap_watermark(200, 100) == 99
-+
-+    def test_the_bug_that_shipped(self):
-+        """THE regression. A later SUCCESS used to erase the claw-back:
-+
-+            session A rowid 100 FAILS -> max_rowid = 99
-+            session B rowid 200 OK    -> max_rowid = max(99, 200) = 200
-+
-+        and 100 was never retried. The cap is applied once, at the end, so a
-+        failure anywhere holds the line for everything after it.
-+        """
-+        max_rowid_after_later_success = 200
-+        assert cap_watermark(max_rowid_after_later_success, 100) == 99, (
-+            "a later success re-advanced the watermark past a failed session"
-+        )
-+
-+    def test_the_earliest_failure_wins(self):
-+        """Two failures: the watermark must stop below the FIRST, or the
-+        earlier one is skipped while the later one retries."""
-+        assert cap_watermark(500, 100) == 99
-+
-+    def test_a_failure_on_the_first_session_blocks_all_progress(self):
-+        assert cap_watermark(300, 1) == 0
-+
-+    def test_it_never_advances_a_fresh_chat_on_failure(self):
-+        """prev_watermark -1 on a brand-new chat whose first session fails."""
-+        assert cap_watermark(50, 10) == 9
-+
-+
-+class TestPositiveControl:
-+    def test_the_function_discriminates(self):
-+        """Same max_rowid, different failure state, different answer -- proves
-+        it is not simply returning its input."""
-+        assert cap_watermark(200, None) != cap_watermark(200, 100)
+--- a/threader.py
++++ b/threader.py
+@@ -43,6 +43,11 @@
+     participant_handles: list[str]  # non-"me" handle ids in this session
+     display_name: Optional[str] = None
+     extra: dict = field(default_factory=dict)
++    # EVERY member of the chat (chat.db chat_handle_join), spoken or not. The
++    # follow-up thread key is built from these, as the assistant daemon builds
++    # it from chat.db; keying on speakers alone meant a group chat with a
++    # silent member never matched, so its follow-ups never closed (v1.0.122).
++    chat_handles: list[str] = field(default_factory=list)
+ 
+     @property
+     def started_at(self) -> str:
+@@ -95,6 +100,7 @@
+     display_name: Optional[str] = None,
+     gap: timedelta = DEFAULT_SESSION_GAP,
+     min_session_messages: int = 2,
++    members: Optional[list[str]] = None,
+ ) -> list[Session]:
+     """Segment one thread's messages into ``Session`` objects.
+ 
+@@ -123,6 +129,7 @@
+                 is_group=is_group,
+                 participant_handles=handles,
+                 display_name=display_name,
++                chat_handles=[h for h in (members or []) if h and h.strip()],
+             )
+         )
+     return out
+@@ -196,6 +203,8 @@
+         "service": service,
+         "is_group_chat": session.is_group,
+     }
++    if session.chat_handles:
++        metadata["chat_handles"] = list(session.chat_handles)
+     if privacy_level:
+         metadata["privacy_level"] = privacy_level
+     return metadata

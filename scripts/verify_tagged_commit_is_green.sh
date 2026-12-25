@@ -23,8 +23,10 @@
 # WHAT IT REFUSES, AND WHAT IT DELIBERATELY DOES NOT
 # ============================================================================
 #
-# REFUSES (exit 1): any COMPLETED check-run on the commit whose conclusion is
-#   failure, cancelled, timed_out or action_required.
+# REFUSES (exit 1): the LATEST COMPLETED check-run for each name on the commit
+#   whose conclusion is failure, cancelled, timed_out or action_required.
+#   The highest GitHub check-run id identifies the latest attempt. Older
+#   attempts are history, and their count is printed as superseded.
 #
 # IGNORES: in_progress and queued runs -- the cut's own workflow is one of them
 #   by construction, so refusing on "not yet complete" would refuse every cut.
@@ -43,6 +45,7 @@
 #
 # CANNOT-RUN (exit 2), never a pass:
 #   * the API cannot be reached
+#   * duplicate check names lack comparable ids, so latest cannot be measured
 #   * the commit has ZERO check-runs. A zero denominator is the failure mode
 #     this estate keeps finding; "no checks failed" over an empty set is not a
 #     statement about the commit, it is a statement about the query.
@@ -103,11 +106,38 @@ own = {n.strip() for n in os.environ.get(
 seen = len(runs)
 runs = [r for r in runs if r.get("name") not in own]
 excluded = seen - len(runs)
+raw_total = len(runs)
+
+def check_id(run):
+    try:
+        return int(run.get("id"))
+    except (TypeError, ValueError):
+        return None
+
+latest = {}
+unknown_latest = set()
+for run in runs:
+    name = run.get("name")
+    if name not in latest:
+        latest[name] = run
+        continue
+    old_id = check_id(latest[name])
+    new_id = check_id(run)
+    if old_id is None or new_id is None:
+        unknown_latest.add(name)
+    elif new_id > old_id:
+        latest[name] = run
+runs = list(latest.values())
+superseded = raw_total - len(runs)
 total = len(runs)
 completed = [r for r in runs if r.get("status") == "completed"]
 bad = [r for r in completed if r.get("conclusion") in BLOCKING]
 if total == 0:
     print(f"CANNOT-RUN\t0\t0\tthe commit has ZERO check-runs outside the cut's own {excluded} job(s)")
+    raise SystemExit(0)
+if unknown_latest:
+    names = ", ".join(sorted(str(name) for name in unknown_latest))
+    print(f"CANNOT-RUN\t{total}\t{len(completed)}\tduplicate check name(s) without comparable ids: {names}")
     raise SystemExit(0)
 if not completed:
     # A GREEN OVER ZERO COMPLETED CHECKS IS A GREEN OVER NOTHING. Measured on
@@ -125,9 +155,9 @@ if not completed:
     raise SystemExit(0)
 if bad:
     names = "; ".join(f"{r.get('name')}={r.get('conclusion')}" for r in bad)
-    print(f"RED\t{total}\t{len(completed)}\t{names}  [excluded {excluded} of the cut's own job(s)]")
+    print(f"RED\t{total}\t{len(completed)}\t{names}  [excluded {excluded} of the cut's own job(s); superseded {superseded} historical rerun(s)]")
     raise SystemExit(0)
-print(f"GREEN\t{total}\t{len(completed)}\texcluded {excluded} of the cut's own job(s)")
+print(f"GREEN\t{total}\t{len(completed)}\texcluded {excluded} of the cut's own job(s); superseded {superseded} historical rerun(s)")
 PY
 }
 
@@ -206,6 +236,17 @@ if [ "${1:-}" = "--self-test" ]; then
     run_case 1 "a CANCELLED check refuses -- a gate that did not report is not a pass" cancel
     run_case 0 "a NEUTRAL conclusion is not a failure" neutral
     run_case 2 "an unreadable payload is CANNOT-RUN, not green" garbage
+
+    # Candidate 51781617336 refused on an old ledger-pr failure even though two
+    # newer runs were green. Branch protection evaluates the current check, not
+    # every historical attempt. The highest GitHub check-run id wins; array
+    # order is not a clock. Missing ids on a duplicate name are CANNOT-RUN.
+    mk superseded '{"check_runs":[{"name":"ledger-pr","id":22,"status":"completed","conclusion":"success"},{"name":"ledger-pr","id":21,"status":"completed","conclusion":"failure"}]}'
+    mk latestred '{"check_runs":[{"name":"ledger-pr","id":31,"status":"completed","conclusion":"success"},{"name":"ledger-pr","id":32,"status":"completed","conclusion":"failure"}]}'
+    mk unknownlatest '{"check_runs":[{"name":"ledger-pr","status":"completed","conclusion":"success"},{"name":"ledger-pr","status":"completed","conclusion":"failure"}]}'
+    run_case 0 "a superseded FAILURE does not block the latest GREEN rerun" superseded
+    run_case 1 "a newer FAILURE still refuses after an older GREEN" latestred
+    run_case 2 "duplicate names without comparable ids are CANNOT-RUN" unknownlatest
 
     # THE v1.0.51 BLOCKER, asserted in all three directions. This is a
     # REGRESSION TEST ON A DEFECT THAT ACTUALLY FIRED: run 33267872883 refused

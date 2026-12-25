@@ -590,6 +590,15 @@ Tree `cm019_preferences`. CM051-only, not in personal-world-graph; pin unchanged
 - Why: the walk probe `enrichment_reaches_clients` had no per-client evidence and was CANNOT-RUN. Test: tests/test_vendored_enrich_batch_client_counts.py (red on the old enricher). Registry entry: CM019_DIVERGENCE_REGISTRY.md, same date.
 - Retire: port the hunk upstream, re-pin past it.
 
+## 2026-12-05 (ORM-137, KArchie 22:11Z ruling): three grafts recorded here, not in a patch
+
+Tree `cm019_preferences` (verify=skip, empty divergence_patch; this file is the record).
+
+- 0016ad7c5034 fix(ingest): a CSV of text written by a person is not a preference (#407). Clean apply into services/ingest/src/parsers/csv_parser.py.
+- 8106eb1de50c ingest: one graph node per preference id in a batch (#477). Clean apply into services/ingest/src/pipeline.py.
+- 87a83512ebd1 pii: operator first name reworded out of a shipped parser comment (#519). Applied, plus two remaining vendored comment lines in csv_parser.py reworded to the owner (comment-only).
+
+A future sync must preserve all three. `test_vendor_preferences.sh` PASS after the grafts.
 
 ## v1.0.137 Bursar generation accounting (2026-12-10)
 

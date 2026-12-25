@@ -10,7 +10,8 @@
 #     derive readers scan) and nine CM048-shaped stated-preference facts (an
 #     owner dislike, an owner like as the control, ANOTHER person's like) into
 #     the box's stores, reads them back out, kicks the derive LaunchAgent and
-#     waits for a pass to finish. The forget runs at the end.
+#     waits for a pass to finish. The forget runs at the end. A release-disabled
+#     box writes no fixture, waits for no pass and leaves nothing to forget.
 #   - each of the five probes sources it for smart_prefs_run, which stages
 #     lib/smart_prefs.py on the box, runs one reader, and judges the facts here.
 #
@@ -91,7 +92,9 @@ try:
 except Exception as e:
     print("FAILED unreadable seed output: %s" % type(e).__name__); sys.exit(0)
 p = d.get("presence") or {}
-if d.get("state") != "seeded":
+if d.get("state") == "disabled":
+    print("DISABLED: derived preferences are disabled in this release; no fixture was written")
+elif d.get("state") != "seeded":
     print("FAILED " + (d.get("why") or "seed did not complete"))
 else:
     dv = d.get("derive") or {}
@@ -99,6 +102,7 @@ else:
 ' 2>&1)"
     case "$why" in
         SEEDED*) SMARTPREFS_SEED_STATE="seeded"; printf '  %s\n\n' "$why" ;;
+        DISABLED*) SMARTPREFS_SEED_STATE="disabled"; printf '  %s\n\n' "$why" ;;
         *)       SMARTPREFS_SEED_STATE="failed:${why#FAILED }"; printf '  CANNOT-RUN: seed %s\n\n' "${SMARTPREFS_SEED_STATE}" ;;
     esac
     OSTLER_SMARTPREFS_SEED_STATE="$SMARTPREFS_SEED_STATE"; export OSTLER_SMARTPREFS_SEED_STATE
@@ -106,7 +110,7 @@ else:
 }
 
 smart_prefs_seed_forget() {
-    case "${SMARTPREFS_SEED_STATE:-unrun}" in unrun|skipped) return 0 ;; esac
+    case "${SMARTPREFS_SEED_STATE:-unrun}" in unrun|skipped|disabled) return 0 ;; esac
     local dir out
     dir="$(_sp_stage)" || { printf '  WARNING: smart-prefs fixture NOT removed: could not stage the module\n'; return 0; }
     out="$(_sp_remote "${_SP_PY_CM019} \$PY ${dir}/smart_prefs.py forget; rm -rf ${dir}" 2>&1)"

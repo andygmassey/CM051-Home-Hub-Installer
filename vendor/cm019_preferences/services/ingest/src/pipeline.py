@@ -673,6 +673,21 @@ class IngestPipeline:
         if not preferences:
             return result
 
+        # One node per preference id. The id is source|source_id (base.py
+        # _derive_id), but the dedup filter keys on the normalised subject, so
+        # two rows for one ASIN with differently-worded titles reach this batch
+        # with the same id. Qdrant keeps the last payload per id; the graph
+        # replace DELETEs the owned triples once and then INSERTs every block,
+        # so both subjects survived on one node. Collapse here, last wins, to
+        # match the Qdrant upsert, so the graph and the point hold the same value.
+        by_id = {}
+        for pref in preferences:
+            by_id[pref.id] = pref
+        if len(by_id) != len(preferences):
+            result["same_id_collapsed"] = len(preferences) - len(by_id)
+            preferences = list(by_id.values())
+            result["preferences"] = len(preferences)
+
         # Minors: stored, never derived. Stamp extra.about_minor BEFORE anything is
         # written (Qdrant payload and the derive readers' filter both depend on it).
         # An owner registry that exists but cannot be read fails CLOSED by
