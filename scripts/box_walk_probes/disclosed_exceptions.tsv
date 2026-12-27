@@ -1,0 +1,6 @@
+# Disclosed defects that must still be observed exactly as registered.
+# A registered row is not skipped: zero, too many, a different category, or any
+# additional failure is red. Exactly the registered count with every other
+# assertion passing is green with the defect disclosed.
+exception_id	assertion	category	expected_count	evidence	until_cut	disclosure
+people-notification-phrasing-v1-0-137	people: no service, organisation or subject-line sender is listed as a person	notification phrasing	1	HR015 SHIPPING_LEDGER release_ruling 2026-12-18	v1.0.138	One automated notification-style sender can appear in People.

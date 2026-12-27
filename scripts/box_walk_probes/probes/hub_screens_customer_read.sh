@@ -136,7 +136,7 @@ PY" > "${boxf}" 2>/dev/null
     # `[ -gt ]` below a malformed test (v1.0.120 walk). Take the one integer
     # grep printed; exit 1 only means "zero matches". Exit >= 2 is a read error:
     # that is CANNOT-RUN, never a count.
-    n="$(/usr/bin/grep -cE '^  (ok|FAIL|CANNOT|N/A) ' "${out}/verdict.txt")"; grc=$?
+    n="$(/usr/bin/grep -cE '^  (ok|FAIL|CANNOT|N/A|DEFERRED) ' "${out}/verdict.txt")"; grc=$?
     if [ "${grc}" -ge 2 ]; then
         probe_examined 0 "customer-read assertions"
         probe_cannot_run "could not read the customer-read verdict (grep rc=${grc})"
@@ -145,7 +145,11 @@ PY" > "${boxf}" 2>/dev/null
     [ "${n}" -gt 0 ] || probe_fail "the customer read printed no assertion at all (rc=${rc}); a silent probe is not a pass"
     probe_note "screens and facts: ${out}"
     case "${rc}" in
-        0)  probe_pass "every screen reads as customer-ready and every cross-screen fact agrees" ;;
+        0)  if grep -q '^  DEFERRED ' "${out}/verdict.txt"; then
+                probe_pass "every non-deferred assertion held and every registered deferred defect occurred exactly as disclosed"
+            else
+                probe_pass "every screen reads as customer-ready and every cross-screen fact agrees"
+            fi ;;
         78) probe_cannot_run "a customer-read assertion could not be measured (see CANNOT lines above)" ;;
         *)  probe_fail "a customer would see something wrong (see FAIL lines above; screenshots in ${out})" ;;
     esac

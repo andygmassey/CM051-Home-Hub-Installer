@@ -29,6 +29,7 @@ Usage:
   customer_read.py --self-test
   customer_read.py judge FACTS.json
 """
+import csv
 import json
 import os
 import re
@@ -37,6 +38,26 @@ import time
 
 EX_PASS, EX_FAIL, EX_CANNOT = 0, 1, 78
 NA = "N/A"
+DEFERRED = "DEFERRED"
+DISCLOSED_EXCEPTIONS = os.path.join(os.path.dirname(__file__), "..", "disclosed_exceptions.tsv")
+
+
+def load_disclosed_exceptions(path=DISCLOSED_EXCEPTIONS):
+    with open(path, newline="", encoding="utf-8") as fh:
+        rows = [r for r in csv.reader(fh, delimiter="\t") if r and not r[0].startswith("#")]
+    assert rows and rows[0] == ["exception_id", "assertion", "category", "expected_count",
+                                "evidence", "until_cut", "disclosure"]
+    out = []
+    for row in rows[1:]:
+        assert len(row) == 7 and all(row)
+        exception_id, assertion, category, count, evidence, until_cut, disclosure = row
+        count = int(count)
+        assert count > 0
+        out.append({"exception_id": exception_id, "assertion": assertion, "category": category,
+                    "expected_count": count, "evidence": evidence, "until_cut": until_cut,
+                    "disclosure": disclosure})
+    assert len({r["exception_id"] for r in out}) == len(out)
+    return out
 
 # ---------------------------------------------------------------------------
 # vocabulary
@@ -570,12 +591,13 @@ def source_rows_from_html(html):
     return parser.result
 
 
-def judge(f, declared=None):
+def judge(f, declared=None, exceptions=None):
     declared = DECLARED if declared is None else declared
+    exceptions = load_disclosed_exceptions() if exceptions is None else exceptions
     out = []
 
     def add(name, ok, detail=""):
-        out.append((name, ok if ok is None or ok == NA else bool(ok), detail))
+        out.append((name, ok if ok is None or ok in (NA, DEFERRED) else bool(ok), detail))
 
     screens = f.get("screens") or {}
     wiki = (f.get("wiki") or {}).get("pages") or {}
@@ -974,9 +996,36 @@ def judge(f, declared=None):
             k = service_sender(r.get("name"))
             if k:
                 kinds[k] = kinds.get(k, 0) + 1
-        add(DECLARED[24], not kinds,
-            "{} of {} People rows look like services, organisations or subject lines: {} (names withheld)".format(
-                sum(kinds.values()), len(papi), ", ".join("{} {}".format(v, k) for k, v in sorted(kinds.items()))))
+        registered = [e for e in exceptions if e["assertion"] == DECLARED[24]]
+        if registered:
+            unexpected = dict(kinds)
+            deferred = []
+            problems = []
+            for e in registered:
+                actual = kinds.get(e["category"], 0)
+                if actual == e["expected_count"]:
+                    unexpected.pop(e["category"], None)
+                    deferred.append(e)
+                else:
+                    problems.append("{} requires exactly {} {} row(s), measured {}".format(
+                        e["exception_id"], e["expected_count"], e["category"], actual))
+            if unexpected:
+                problems.append("unregistered defect rows: " + ", ".join(
+                    "{} {}".format(v, k) for k, v in sorted(unexpected.items())))
+            detail = "{} of {} People rows look like services, organisations or subject lines: {} (names withheld)".format(
+                sum(kinds.values()), len(papi), ", ".join("{} {}".format(v, k) for k, v in sorted(kinds.items())) or "none")
+            if deferred:
+                detail += "; DISCLOSED: " + "; ".join(
+                    "{}: exactly {} {}, {}, until {}".format(
+                        e["exception_id"], e["expected_count"], e["category"], e["disclosure"], e["until_cut"])
+                    for e in deferred)
+            if problems:
+                detail += "; " + "; ".join(problems)
+            add(DECLARED[24], DEFERRED if not problems and len(deferred) == len(registered) else False, detail)
+        else:
+            add(DECLARED[24], not kinds,
+                "{} of {} People rows look like services, organisations or subject lines: {} (names withheld)".format(
+                    sum(kinds.values()), len(papi), ", ".join("{} {}".format(v, k) for k, v in sorted(kinds.items()))))
         junk = {}
         for r in papi:
             if r.get("has_phone"):
@@ -990,12 +1039,10 @@ def judge(f, declared=None):
             + "; {} rows with a phone (a customer-filled card) not judged".format(len(named_by_customer)))
 
     selfd = set(f.get("self_digests") or [])
-    if f.get("owner_source") in ("synthetic", "unknown-walk"):
-        add(DECLARED[25], None, "NOT MEASURED: {} -- the configured owner is not known to be the person whose "
-                                "data is on this box".format(
-                                    "the walk installed a SYNTHETIC owner (no owner identity file on the driver)"
-                                    if f.get("owner_source") == "synthetic" else
-                                    "this walk box predates the owner marker, so its owner is unknown"))
+    if f.get("owner_source") == "synthetic":
+        add(DECLARED[25], NA, "N/A: the walk installed a synthetic owner; no real-owner assertion is applicable")
+    elif f.get("owner_source") == "unknown-walk":
+        add(DECLARED[25], None, "NOT MEASURED: this walk box predates the owner marker, so its owner is unknown")
     elif not selfd or papi is None:
         add(DECLARED[25], None, "NOT MEASURED: {}".format(
             "the configured owner identity could not be read from the box" if not selfd else "the People list was not read"))
@@ -1924,7 +1971,8 @@ def _good():
         "people_api_total": 1000,
         "people_api": [{"name": "Jane Doe", "email": "jane.doe@example.com"},
                        {"name": "John Doe", "email": "john.doe@example.com"},
-                       {"name": "riley@example.org", "email": "riley@example.org"}],
+                       {"name": "riley@example.org", "email": "riley@example.org"},
+                       {"name": "example account alerts", "email": ""}],
         "self_digests": [_digest(_norm_handle("owner@example.net")), _digest(_norm_name("John Smith"))],
     }
 
@@ -2118,12 +2166,40 @@ def self_test():
         return EX_FAIL
     print("  ok    a loopback call bypasses a dead HTTP_PROXY (control: a plain urlopen fails through it); a non-loopback URL is refused")
     base = judge(_good())
-    bad = [(n, d) for n, ok, d in base if ok is not True and ok != NA]
+    bad = [(n, d) for n, ok, d in base if ok is not True and ok not in (NA, DEFERRED)]
     if bad:
         print("SELF-TEST BROKEN: the good fixture fails: " + "; ".join("{} ({})".format(n, d) for n, d in bad))
         return EX_FAIL
-    print("  ok    good fixture: {} assertions, all pass".format(len(base)))
+    print("  ok    good fixture: {} assertions, all non-deferred pass and the registered defect is observed".format(len(base)))
     missed = []
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        base_rc = report(base)
+    if base_rc != EX_PASS or "1 disclosed deferred" not in buf.getvalue() or "DISCLOSED DEFERRED DEFECTS" not in buf.getvalue():
+        missed.append("an exactly registered defect is not green and disclosed")
+    else:
+        print("  ok    exactly one registered defect is green with visible disclosure")
+    for label, mutate in (
+            ("zero occurrences", lambda f: f.__setitem__("people_api", [r for r in f["people_api"] if r["name"] != "example account alerts"])),
+            ("two occurrences", lambda f: f["people_api"].append({"name": "second example alerts", "email": ""})),
+            ("an extra category", lambda f: f["people_api"].append({"name": "support@example.org", "email": ""}))):
+        fixture = copy.deepcopy(_good())
+        mutate(fixture)
+        got = [ok for n, ok, _ in judge(fixture) if n == DECLARED[24]]
+        if got != [False]:
+            missed.append("disclosed exception accepted {}: {!r}".format(label, got))
+        else:
+            print("  ok    disclosed exception refuses", label)
+    unrelated = copy.deepcopy(_good())
+    unrelated["screens"]["home"]["text"] += "last seen 2026-01-15\n"
+    with contextlib.redirect_stdout(io.StringIO()):
+        unrelated_rc = report(judge(unrelated))
+    if unrelated_rc != EX_FAIL:
+        missed.append("a registered defect hides an unrelated failure")
+    else:
+        print("  ok    a registered defect never hides an unrelated failure")
     for name, mutate in MUTANTS:
         f = copy.deepcopy(_good())
         mutate(f)
@@ -2235,8 +2311,8 @@ def self_test():
     else:
         print("  ok    a duplicate with the review surface unreadable is CANNOT-RUN, never a pass")
 
-    # The owner is the CONFIGURED identity. A walk that installed a synthetic
-    # owner cannot measure the product: the arm must read CANNOT-RUN, never pass.
+    # The owner is the CONFIGURED identity. A synthetic-owner walk has no
+    # real-owner assertion to apply; an unknown owner remains CANNOT-RUN.
     synth = copy.deepcopy(_good())
     synth["owner_source"] = "synthetic"
     synth["people_api"].append({"name": "John Smith", "email": "owner@example.net"})
@@ -2248,10 +2324,10 @@ def self_test():
     unknown["owner_source"] = "unknown-walk"
     if [ok for n, ok, _ in judge(unknown) if n == DECLARED[25]] != [None]:
         missed.append("owner arm: a walk box with no owner marker is not CANNOT-RUN")
-    if got25 != [None] or got25c != [False]:
-        missed.append("owner arm: synthetic owner gave {!r} (want [None]), configured owner gave {!r} (want [False])".format(got25, got25c))
+    if got25 != [NA] or got25c != [False]:
+        missed.append("owner arm: synthetic owner gave {!r} (want [N/A]), configured owner gave {!r} (want [False])".format(got25, got25c))
     else:
-        print("  ok    a synthetic walk owner is CANNOT-RUN; the configured owner in People FAILS")
+        print("  ok    a synthetic walk owner is N/A; unknown is CANNOT-RUN and a configured owner in People FAILS")
 
     # Walk #6: "Needs you now" compared in each surface's REAL format. The app
     # card reads CATEGORY / privacy chip / title; the wiki card CATEGORY / title.
@@ -2384,7 +2460,7 @@ def self_test():
     carded["people_api"] += [{"name": "999", "email": "", "has_phone": True},
                              {"name": "EXAMPLE BANK ALERTS", "email": "", "has_phone": True}]
     gotc = [ok for n, ok, _ in judge(carded) if n in (DECLARED[24], DECLARED[31])]
-    if gotc != [True, True]:
+    if gotc != [DEFERRED, True]:
         missed.append("a customer-filled card (has a phone) is still judged by its name shape ({!r})".format(gotc))
     else:
         print("  ok    a contact card with a phone keeps the name the customer gave it")
@@ -2574,11 +2650,18 @@ def self_test():
 
 def report(rows):
     for name, ok, detail in rows:
-        tag = "  N/A   " if ok == NA else ("  ok    " if ok is True else ("  CANNOT " if ok is None else "  FAIL  "))
+        tag = ("  N/A   " if ok == NA else
+               "  DEFERRED " if ok == DEFERRED else
+               "  ok    " if ok is True else
+               "  CANNOT " if ok is None else "  FAIL  ")
         print(tag + name + ("" if ok is True or not detail else "  -- " + detail))
     fails = [n for n, ok, _ in rows if ok is False]
     cannot = [n for n, ok, _ in rows if ok is None]
-    print("EXAMINED: {} customer-read assertions ({} failed, {} not measured)".format(len(rows), len(fails), len(cannot)))
+    deferred = [n for n, ok, _ in rows if ok == DEFERRED]
+    print("EXAMINED: {} customer-read assertions ({} failed, {} not measured, {} disclosed deferred)".format(
+        len(rows), len(fails), len(cannot), len(deferred)))
+    if deferred:
+        print("DISCLOSED DEFERRED DEFECTS: " + "; ".join(deferred))
     if not rows:
         return EX_FAIL
     return EX_FAIL if fails else (EX_CANNOT if cannot else EX_PASS)

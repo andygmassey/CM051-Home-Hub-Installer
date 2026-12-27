@@ -46,10 +46,11 @@ CLI:
       can show the old flow is refused and the new one is not.
   companion_pair.py unpair --since EPOCH [--remove-passkey 1] [--passkey-path P]
       walk cleanup (item 5a, walk #27: Doctor read "Paired" after a walk).
-      Pairs once more for a bearer, revokes through DELETE /api/devices/{id}
-      every device paired at or after EPOCH (the walk's own, including this
-      one), removes the passkey file only when --remove-passkey 1 (the walk
-      found none), then reads /health. One JSON line:
+      Uses the existing admin credential to revoke through DELETE
+      /api/devices/{id} every device paired at or after EPOCH. Cleanup never
+      pairs a new companion or overwrites passkey.json. Removes the passkey
+      file only when --remove-passkey 1 (the walk found none), then reads
+      /health. One JSON line:
       {"ok", "revoked", "left_since", "passkey_removed", "companion_paired",
        "paired", "detail"}.
   companion_pair.py --self-test
@@ -341,10 +342,9 @@ def unpair(admin_base, gateway, admin_token_path, since_epoch, remove_passkey=Fa
         res["detail"] = "no walk start recorded; refusing to revoke (it would revoke every device)"
         return res
     if not bearer:
-        p = pair(admin_base, gateway, admin_token_path)
-        bearer = p.get("device_token")
+        bearer = _admin(admin_token_path)
         if not bearer:
-            res["detail"] = "could not pair for a cleanup bearer: {} {}".format(p.get("stage"), p.get("detail"))
+            res["detail"] = "no readable admin credential for cleanup; refusing to mint a new companion"
             return res
     auth = {"Authorization": "Bearer " + bearer}
     base = admin_base.rstrip("/")

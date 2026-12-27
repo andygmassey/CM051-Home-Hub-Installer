@@ -56,7 +56,7 @@ class _Hub:
 
             def do_GET(self):
                 if self.path == "/api/devices":
-                    if self.headers.get("Authorization") != "Bearer synthetic-bearer":
+                    if self.headers.get("Authorization") not in ("Bearer synthetic-bearer", "Bearer synthetic-admin"):
                         return self._send(401, {})
                     return self._send(200, {"devices": list(hub.devices.values())})
                 if self.path == "/health":
@@ -108,6 +108,22 @@ class WalkUnpair(unittest.TestCase):
         return self.m.unpair(self.hub.base, "https://unused", "/nonexistent", since,
                              remove_passkey=remove_passkey, passkey_path=str(self.passkey),
                              bearer="synthetic-bearer")
+
+    def test_admin_cleanup_never_pairs_a_new_companion(self):
+        admin = Path(self.tmp.name) / "admin-token"
+        admin.write_text("synthetic-admin\n")
+        before = self.passkey.read_bytes()
+        original_pair = self.m.pair
+        self.m.pair = lambda *a, **k: self.fail("cleanup must not mint a companion")
+        try:
+            r = self.m.unpair(self.hub.base, "https://unused", str(admin), WALK_START,
+                              remove_passkey=False, passkey_path=str(self.passkey))
+        finally:
+            self.m.pair = original_pair
+        self.assertEqual(self.hub.deleted, ["walk-device"])
+        self.assertEqual(self.hub.pairing_headers, [])
+        self.assertEqual(self.passkey.read_bytes(), before)
+        self.assertTrue(r["ok"], r)
 
     def test_the_walk_device_is_revoked_and_the_owners_is_not(self):
         r = self._unpair()
