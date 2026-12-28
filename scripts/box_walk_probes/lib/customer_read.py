@@ -1369,11 +1369,10 @@ def wait_for_fresh_diff(fetch, seed_ts, bound_s=DIFF_WAIT_S, poll_s=DIFF_POLL_S,
 
 
 # ---------------------------------------------------------------------------
-# Click diagnostics. A 30 s click timeout used to surface as
-# str(exc)[:200]: the head of Playwright's call log, which ends before the line
-# that names the cause ("element is not visible", "<div> intercepts pointer
-# events"). The cause is in the TAIL, so keep the tail, and say for ourselves
-# whether the target was visible, enabled or covered, and by what.
+# Navigation activation evidence. Harness WebKit can translate pointer input to
+# unrelated coordinates (task 56), so synthetic pointer landing is not the claim.
+# Assert the link visible, enabled, in viewport and topmost, then use focused
+# Enter. Failure keeps the complete exception tail and the same product evidence.
 # ---------------------------------------------------------------------------
 
 EXC_TAIL_LINES = 14
@@ -1455,16 +1454,38 @@ def dismiss_welcome_modal(page, timeout_ms=5000):
     raise RuntimeError("welcome modal is open and has no button named any of %s" % (list(WELCOME_CLOSE_NAMES),))
 
 
+def assert_actionable_target(page, selector):
+    """Prove the product link is visible and topmost before keyboard activation."""
+    st = page.evaluate(_TARGET_STATE_JS, selector)
+    if not st.get("present"):
+        raise RuntimeError("target %s: NOT PRESENT in the page" % selector)
+    if not st["visible"] or not st["enabled"] or not st["in_viewport"] or st["covered_by"]:
+        raise RuntimeError("target is not visible, enabled, in viewport and topmost: " + describe_click_target(page, selector))
+    return st
+
+
 def click_with_welcome_retry(page, selector, timeout_ms=30000):
+    """Activate a proven visible/topmost link with focused Enter, never pointer input."""
+    loc = page.locator(selector).first
+
+    def activate():
+        st = assert_actionable_target(page, selector)
+        loc.focus(timeout=timeout_ms)
+        if not loc.evaluate("el => document.activeElement === el"):
+            raise RuntimeError("target %s could not receive keyboard focus" % selector)
+        loc.press("Enter", timeout=timeout_ms)
+        print("  nav evidence %s visible=True enabled=True in_viewport=True covered_by=nothing activation=focused-Enter" % selector)
+
+    dismiss_welcome_modal(page)
+    loc.wait_for(state="visible", timeout=timeout_ms)
     dismiss_welcome_modal(page)
     try:
-        page.locator(selector).first.click(timeout=timeout_ms)
-        return
+        activate()
     except Exception:
         if page.locator(WELCOME_DIALOG_SELECTOR).count() == 0:
             raise
         dismiss_welcome_modal(page)
-        page.locator(selector).first.click(timeout=timeout_ms)
+        activate()
 
 
 def click_error_text(exc):
@@ -1476,15 +1497,14 @@ def click_error_text(exc):
 
 
 def click_target(page, selector, out_dir, label, console_errors=None, timeout_ms=30000):
-    """Click the first match of a CSS selector. On failure save a screenshot and the
-    page's console errors into out_dir (evidence stays where the walk runs, never
-    in git) and raise RuntimeError carrying the complete redacted exception plus
-    the visible/enabled/covered line."""
+    """Activate a visible, topmost link with focused Enter. On failure save a
+    screenshot and console errors outside git, with the complete redacted cause
+    and visible/enabled/in-viewport/covered state."""
     try:
         click_with_welcome_retry(page, selector, timeout_ms)
         return
     except Exception as exc:
-        parts = ["click %s failed" % label, click_error_text(exc), describe_click_target(page, selector)]
+        parts = ["keyboard activation %s failed" % label, click_error_text(exc), describe_click_target(page, selector)]
         try:
             os.makedirs(out_dir, exist_ok=True)
             shot = os.path.join(out_dir, "cr-click-timeout-%s.png" % label)

@@ -8,12 +8,11 @@ shaped like that modal (its "Not now" and "Close welcome" buttons, both closing 
 the way React does: unmounting on a click handler).
 
 Cases:
-  1. modal present: the nav click succeeds, the modal was closed by a real click on
-     its own button (recorded by the page's handler, so a JS removal or a
-     force-click would not satisfy it), and the dialog is gone.
+  1. modal present: focused-Enter navigation succeeds after the modal is closed
+     by a real click on its own button, and the dialog is gone.
   2. only the corner X ("Close welcome") present: dismissed through it.
-  3. no modal (control): the click succeeds, nothing else happens.
-  4. modal with no known button: fails LOUD, naming the cause (not a 30 s timeout).
+  3. no modal (control): focused Enter succeeds without pointer input.
+  4. modal with no known button: fails LOUD, naming the cause.
   5. modal whose button does not close it: fails LOUD ("still open").
   6. modal appears after the first dismissal check: retry dismisses it through
      its real button, then navigation lands. Hub navigation uses the same helper.
@@ -45,7 +44,7 @@ hub_spec = importlib.util.spec_from_file_location("hub_screens_subject", HUB_SUB
 hub_mod = importlib.util.module_from_spec(hub_spec)
 hub_spec.loader.exec_module(hub_mod)
 
-NAV = '<nav><a id="home" href="#went" onclick="window.__went=true">Home</a></nav>'
+NAV = '<nav><a id="home" href="#went" onkeydown="window.__navKey=event.key" onclick="window.__went=true;window.__navClickDetail=event.detail">Home</a></nav>'
 COVER = ('<div role="dialog" aria-modal="true" aria-labelledby="governor-welcome-title" '
          'style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:1000;background:rgba(0,0,0,.35)">'
          '<div style="position:relative;margin:80px auto;width:400px;background:#fff;padding:20px">')
@@ -114,24 +113,28 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
     page = browser.new_page(viewport={"width": 800, "height": 600})
 
     err = run(page, out, "both")
-    check("modal present: the nav click succeeds", err == "", err)
+    check("modal present: keyboard navigation succeeds", err == "", err)
     check("modal present: closed by a real click on its own 'Not now' button",
           page.evaluate("window.__closedBy") == "notnow", str(page.evaluate("window.__closedBy")))
-    check("modal present: the dialog is gone and the nav click landed",
+    check("modal present: the dialog is gone and navigation landed",
           page.locator('[role="dialog"]').count() == 0 and page.evaluate("window.__went === true"))
+    check("link activation is focused Enter, not synthetic pointer input",
+          page.evaluate("window.__navKey") == "Enter" and page.evaluate("window.__navClickDetail") == 0)
 
     err = run(page, out, "x_only")
-    check("only the corner X present: the nav click succeeds", err == "", err)
+    check("only the corner X present: keyboard navigation succeeds", err == "", err)
     check("only the corner X present: dismissed through 'Close welcome'", page.evaluate("window.__closedBy") == "x")
 
     err = run(page, out, "delayed")
-    check("delayed modal: the nav click succeeds", err == "", err)
+    check("delayed modal: keyboard navigation succeeds", err == "", err)
     check("delayed modal: dismissed through its real 'Not now' button and nav landed",
           page.evaluate("window.__closedBy") == "notnow" and page.evaluate("window.__went === true"))
 
     err = run(page, out, "none")
-    check("control, no modal: the nav click succeeds", err == "", err)
-    check("control, no modal: the click landed", page.evaluate("window.__went === true"))
+    check("control, no modal: keyboard navigation succeeds", err == "", err)
+    check("control, no modal: focused Enter landed without pointer input",
+          page.evaluate("window.__went === true") and page.evaluate("window.__navKey") == "Enter"
+          and page.evaluate("window.__navClickDetail") == 0)
     if hasattr(mod, "dismiss_welcome_modal"):
         check("control, no modal: reports 'absent'", mod.dismiss_welcome_modal(page) == "absent")
 
@@ -152,8 +155,8 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
           all(os.path.isfile(p) for p in (error_path, shot_path, console_path)))
     if os.path.isfile(error_path):
         full_error = open(error_path, encoding="utf-8").read()
-        check("full navigation error keeps the timeout and covering element",
-              "Timeout 2500ms exceeded" in full_error and "covered_by=div" in full_error,
+        check("full navigation error keeps the pre-activation assertion and covering element",
+              "not visible, enabled, in viewport and topmost" in full_error and "covered_by=div" in full_error,
               full_error)
     if os.path.isfile(console_path):
         console_evidence = open(console_path, encoding="utf-8").read()

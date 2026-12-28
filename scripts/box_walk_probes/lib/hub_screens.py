@@ -371,7 +371,7 @@ def _err(exc, n=200):
 
 
 def click_navigation(page, selector, out_dir, label, console_errors, timeout_ms=30000):
-    """Keep the complete redacted click failure beside click_target's screenshot."""
+    """Keep the complete redacted keyboard-activation failure beside the screenshot."""
     try:
         click_target(page, selector, out_dir, label, console_errors, timeout_ms=timeout_ms)
     except Exception as exc:
