@@ -820,6 +820,21 @@ if [[ "$DO_RESET" -eq 1 ]]; then
                 echo "$_u_out" | tail -25
                 echo "uninstaller rc=${_u_rc}"
                 _ran_uninstaller="$u"
+                if sudo -n pmset -a sleep 0 displaysleep 0; then
+                    _power_after="$(pmset -g custom 2>/dev/null)"
+                    _sleep_after="$(printf "%s\n" "$_power_after" | awk "\$1 == \"sleep\" {print \$2; exit}")"
+                    _display_after="$(printf "%s\n" "$_power_after" | awk "\$1 == \"displaysleep\" {print \$2; exit}")"
+                    if [[ "$_sleep_after" == "0" && "$_display_after" == "0" ]]; then
+                        echo "walk power re-asserted after shipped uninstaller: sleep=0 displaysleep=0"
+                    else
+                        echo "RESET FAILED: walk power is sleep=${_sleep_after:-unknown} displaysleep=${_display_after:-unknown} after re-assertion; both must be 0"
+                        _reset_fail="${_reset_fail} power-not-restored"
+                    fi
+                else
+                    _power_rc=$?
+                    echo "RESET FAILED: could not re-assert walk power after shipped uninstaller: sudo pmset rc=${_power_rc}"
+                    _reset_fail="${_reset_fail} power-reassert-failed"
+                fi
                 if [[ "$_u_rc" != "0" ]]; then
                     _reset_fail="${_reset_fail} uninstaller-rc-${_u_rc}"
                 fi
