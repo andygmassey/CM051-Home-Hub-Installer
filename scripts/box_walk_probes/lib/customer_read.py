@@ -62,7 +62,7 @@ def load_disclosed_exceptions(path=DISCLOSED_EXCEPTIONS):
     assert len({r["exception_id"] for r in out}) == len(out)
     # A third registration stops the instrument. It requires the release
     # owner's written argument for shipping at all, not a larger cap.
-    assert 0 < len(out) <= MAX_DISCLOSED_EXCEPTIONS
+    assert len(out) <= MAX_DISCLOSED_EXCEPTIONS
     return out
 
 # ---------------------------------------------------------------------------
@@ -2276,6 +2276,13 @@ def self_test():
                 print("  ok    register refuses", label)
             else:
                 missed.append("register accepted " + label)
+        with open(bad_register, "w", encoding="utf-8") as fh:
+            fh.write(next(line for line in register_text.splitlines(keepends=True)
+                          if line.startswith("exception_id\t")))
+        if load_disclosed_exceptions(bad_register) != []:
+            missed.append("an empty post-tag register is not strict-mode empty")
+        else:
+            print("  ok    an empty post-tag register is accepted with no exceptions")
     for name, mutate in MUTANTS:
         f = copy.deepcopy(_good())
         mutate(f)
