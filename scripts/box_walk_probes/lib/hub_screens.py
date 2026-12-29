@@ -1104,7 +1104,7 @@ def self_test():
         print("SELF-TEST FAIL: person_link_selector does not single out the asked person: {!r}".format(own))
         return EX_FAIL
     print("  ok    the link selector singles out the asked person's page")
-    # CLICK ARM: exercise the production helper with an absent own link and an
+    # ACTIVATION ARM: exercise the production helper with an absent own link and an
     # available generic link. The generic link must never become the substitute.
     class FakeLink:
         def __init__(self, page, selector, count):
@@ -1114,22 +1114,37 @@ def self_test():
             return self
         def count(self):
             return self.count_value
+        def evaluate(self, expression):
+            if expression == "el => document.activeElement === el":
+                return bool(self.page.focused) and self.page.focused[-1] == self.selector
+            if "getBoundingClientRect" in expression:
+                self.page.state_reads.append(self.selector)
+                return {"present": True, "target": "a", "visible": True, "enabled": True,
+                        "in_viewport": True, "covered_by": None}
+            raise AssertionError("unexpected state expression")
+        def focus(self, timeout):
+            self.page.focused.append(self.selector)
+        def press(self, key, timeout):
+            if key != "Enter" or not self.page.focused or self.page.focused[-1] != self.selector:
+                raise AssertionError("Enter pressed without the asked-person link focused")
+            self.page.activated.append((self.selector, key))
         def click(self):
-            self.page.clicked.append(self.selector)
+            raise AssertionError("raw pointer activation is forbidden")
     class FakePage:
         def __init__(self, own_count):
-            self.own_count, self.clicked = own_count, []
+            self.own_count, self.state_reads, self.focused, self.activated = own_count, [], [], []
         def locator(self, selector):
             return FakeLink(self, selector, self.own_count if selector == own else 1)
     present = FakePage(1)
-    if not click_own_person_link(present, "Jane Doe") or present.clicked != [own]:
-        print("SELF-TEST FAIL: the present own-link path did not click exactly the asked person's link")
+    if not click_own_person_link(present, "Jane Doe") or present.state_reads != [own] \
+            or present.focused != [own] or present.activated != [(own, "Enter")]:
+        print("SELF-TEST FAIL: the present own-link path did not evaluate, focus and Enter exactly the asked person's link")
         return EX_FAIL
     absent = FakePage(0)
-    if click_own_person_link(absent, "Jane Doe") or absent.clicked:
+    if click_own_person_link(absent, "Jane Doe") or absent.state_reads or absent.focused or absent.activated:
         print("SELF-TEST FAIL: an absent own link fell through to a generic link")
         return EX_FAIL
-    print("  ok    own-link click has positive and no-generic-fallback controls")
+    print("  ok    own-link keyboard activation has positive and no-generic-fallback controls")
     missing = copy.deepcopy(_good())
     missing["person_link"].update(link_is_this_person=False,
                                   selection_refused="asked-person link absent; no generic fallback was clicked")
