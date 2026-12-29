@@ -40,23 +40,29 @@ EX_PASS, EX_FAIL, EX_CANNOT = 0, 1, 78
 NA = "N/A"
 DEFERRED = "DEFERRED"
 DISCLOSED_EXCEPTIONS = os.path.join(os.path.dirname(__file__), "..", "disclosed_exceptions.tsv")
+DISCLOSED_EXCEPTION_RELEASE = "v1.0.137"
+MAX_DISCLOSED_EXCEPTIONS = 2
 
 
 def load_disclosed_exceptions(path=DISCLOSED_EXCEPTIONS):
     with open(path, newline="", encoding="utf-8") as fh:
         rows = [r for r in csv.reader(fh, delimiter="\t") if r and not r[0].startswith("#")]
     assert rows and rows[0] == ["exception_id", "assertion", "category", "expected_count",
-                                "evidence", "until_cut", "disclosure"]
+                                "evidence", "expires_at_tag", "disclosure"]
     out = []
     for row in rows[1:]:
         assert len(row) == 7 and all(row)
-        exception_id, assertion, category, count, evidence, until_cut, disclosure = row
+        exception_id, assertion, category, count, evidence, expires_at_tag, disclosure = row
         count = int(count)
         assert count > 0
+        assert expires_at_tag == DISCLOSED_EXCEPTION_RELEASE
         out.append({"exception_id": exception_id, "assertion": assertion, "category": category,
-                    "expected_count": count, "evidence": evidence, "until_cut": until_cut,
+                    "expected_count": count, "evidence": evidence, "expires_at_tag": expires_at_tag,
                     "disclosure": disclosure})
     assert len({r["exception_id"] for r in out}) == len(out)
+    # A third registration stops the instrument. It requires the release
+    # owner's written argument for shipping at all, not a larger cap.
+    assert 0 < len(out) <= MAX_DISCLOSED_EXCEPTIONS
     return out
 
 # ---------------------------------------------------------------------------
@@ -981,9 +987,35 @@ def judge(f, declared=None, exceptions=None):
                     if (r.get("name") or "").strip().lower() in human_by_email
                     or ((r.get("email") or "").strip().lower() in human_by_email
                         and (r.get("email") or "").strip().lower() != "")]
-        add(DECLARED[23], not shadowed,
-            "{} of {} People rows are named by an email address while a human-named row shares that address "
-            "({} email-named rows in all; names withheld)".format(len(shadowed), len(papi), len(email_named)))
+        shadow_kinds = {"email shadow": len(shadowed)} if shadowed else {}
+        registered = [e for e in exceptions if e["assertion"] == DECLARED[23]]
+        detail = ("{} of {} People rows are named by an email address while a human-named row shares that address "
+                  "({} email-named rows in all; names withheld)").format(len(shadowed), len(papi), len(email_named))
+        if registered:
+            unexpected = dict(shadow_kinds)
+            deferred = []
+            problems = []
+            for e in registered:
+                actual = shadow_kinds.get(e["category"], 0)
+                if actual == e["expected_count"]:
+                    unexpected.pop(e["category"], None)
+                    deferred.append(e)
+                else:
+                    problems.append("{} requires exactly {} {} row(s), measured {}".format(
+                        e["exception_id"], e["expected_count"], e["category"], actual))
+            if unexpected:
+                problems.append("unregistered defect rows: " + ", ".join(
+                    "{} {}".format(v, k) for k, v in sorted(unexpected.items())))
+            if deferred:
+                detail += "; DISCLOSED: " + "; ".join(
+                    "{}: exactly {} {}, {}, expires at tag {}".format(
+                        e["exception_id"], e["expected_count"], e["category"], e["disclosure"], e["expires_at_tag"])
+                    for e in deferred)
+            if problems:
+                detail += "; " + "; ".join(problems)
+            add(DECLARED[23], DEFERRED if not problems and len(deferred) == len(registered) else False, detail)
+        else:
+            add(DECLARED[23], not shadowed, detail)
         # A row with a phone is a contact card the customer filled in: the name
         # on it is theirs, whatever its shape (F7 measured 5 real carded people
         # this check flagged, plus cards named only by digits). Phone, not
@@ -1016,8 +1048,8 @@ def judge(f, declared=None, exceptions=None):
                 sum(kinds.values()), len(papi), ", ".join("{} {}".format(v, k) for k, v in sorted(kinds.items())) or "none")
             if deferred:
                 detail += "; DISCLOSED: " + "; ".join(
-                    "{}: exactly {} {}, {}, until {}".format(
-                        e["exception_id"], e["expected_count"], e["category"], e["disclosure"], e["until_cut"])
+                    "{}: exactly {} {}, {}, expires at tag {}".format(
+                        e["exception_id"], e["expected_count"], e["category"], e["disclosure"], e["expires_at_tag"])
                     for e in deferred)
             if problems:
                 detail += "; " + "; ".join(problems)
@@ -1992,6 +2024,7 @@ def _good():
         "people_api": [{"name": "Jane Doe", "email": "jane.doe@example.com"},
                        {"name": "John Doe", "email": "john.doe@example.com"},
                        {"name": "riley@example.org", "email": "riley@example.org"},
+                       {"name": "jane.doe@example.com", "email": "jane.doe@example.com"},
                        {"name": "example account alerts", "email": ""}],
         "self_digests": [_digest(_norm_handle("owner@example.net")), _digest(_norm_name("John Smith"))],
     }
@@ -2190,28 +2223,34 @@ def self_test():
     if bad:
         print("SELF-TEST BROKEN: the good fixture fails: " + "; ".join("{} ({})".format(n, d) for n, d in bad))
         return EX_FAIL
-    print("  ok    good fixture: {} assertions, all non-deferred pass and the registered defect is observed".format(len(base)))
+    print("  ok    good fixture: {} assertions, all non-deferred pass and both registered defects are observed".format(len(base)))
     missed = []
     import contextlib
     import io
+    import tempfile
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         base_rc = report(base)
-    if base_rc != EX_PASS or "1 disclosed deferred" not in buf.getvalue() or "DISCLOSED DEFERRED DEFECTS" not in buf.getvalue():
-        missed.append("an exactly registered defect is not green and disclosed")
+    if base_rc != EX_PASS or "2 disclosed deferred" not in buf.getvalue() or "DISCLOSED DEFERRED DEFECTS" not in buf.getvalue():
+        missed.append("two exactly registered defects are not green and disclosed")
     else:
-        print("  ok    exactly one registered defect is green with visible disclosure")
-    for label, mutate in (
-            ("zero occurrences", lambda f: f.__setitem__("people_api", [r for r in f["people_api"] if r["name"] != "example account alerts"])),
-            ("two occurrences", lambda f: f["people_api"].append({"name": "second example alerts", "email": ""})),
-            ("an extra category", lambda f: f["people_api"].append({"name": "support@example.org", "email": ""}))):
-        fixture = copy.deepcopy(_good())
-        mutate(fixture)
-        got = [ok for n, ok, _ in judge(fixture) if n == DECLARED[24]]
-        if got != [False]:
-            missed.append("disclosed exception accepted {}: {!r}".format(label, got))
-        else:
-            print("  ok    disclosed exception refuses", label)
+        print("  ok    exactly two registered defects are green with visible disclosure")
+    for assertion, cases in (
+            (DECLARED[24], (
+                ("zero notification occurrences", lambda f: f.__setitem__("people_api", [r for r in f["people_api"] if r["name"] != "example account alerts"])),
+                ("two notification occurrences", lambda f: f["people_api"].append({"name": "second example alerts", "email": ""})),
+                ("an extra notification category", lambda f: f["people_api"].append({"name": "support@example.org", "email": ""})))),
+            (DECLARED[23], (
+                ("zero email-shadow occurrences", lambda f: f.__setitem__("people_api", [r for r in f["people_api"] if r["name"] != "jane.doe@example.com"])),
+                ("two email-shadow occurrences", lambda f: f["people_api"].append({"name": "john.doe@example.com", "email": "john.doe@example.com"}))))):
+        for label, mutate in cases:
+            fixture = copy.deepcopy(_good())
+            mutate(fixture)
+            got = [ok for n, ok, _ in judge(fixture) if n == assertion]
+            if got != [False]:
+                missed.append("disclosed exception accepted {}: {!r}".format(label, got))
+            else:
+                print("  ok    disclosed exception refuses", label)
     unrelated = copy.deepcopy(_good())
     unrelated["screens"]["home"]["text"] += "last seen 2026-01-15\n"
     with contextlib.redirect_stdout(io.StringIO()):
@@ -2219,7 +2258,24 @@ def self_test():
     if unrelated_rc != EX_FAIL:
         missed.append("a registered defect hides an unrelated failure")
     else:
-        print("  ok    a registered defect never hides an unrelated failure")
+        print("  ok    registered defects never hide an unrelated failure")
+    with open(DISCLOSED_EXCEPTIONS, encoding="utf-8") as fh:
+        register_text = fh.read()
+    third_row = register_text.splitlines()[-1].replace(
+        "people-email-shadow-v1-0-137", "third-registration-v1-0-137", 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        bad_register = os.path.join(tmp, "disclosed_exceptions.tsv")
+        for label, text in (
+                ("an expiry beyond this release tag", register_text.replace("\tv1.0.137\t", "\tv1.0.138\t", 1)),
+                ("a third registration", register_text + third_row + "\n")):
+            with open(bad_register, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            try:
+                load_disclosed_exceptions(bad_register)
+            except AssertionError:
+                print("  ok    register refuses", label)
+            else:
+                missed.append("register accepted " + label)
     for name, mutate in MUTANTS:
         f = copy.deepcopy(_good())
         mutate(f)
