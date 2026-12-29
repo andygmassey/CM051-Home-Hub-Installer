@@ -32,7 +32,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from customer_read import click_error_text, click_target
+from customer_read import activate_element_with_keyboard, click_error_text, click_target
 
 EX_PASS, EX_FAIL, EX_CANNOT = 0, 1, 78
 # An arm whose precondition did not arise: neither a pass nor a fail nor a
@@ -503,11 +503,11 @@ def person_link_selector(name):
 
 
 def click_own_person_link(page, name):
-    """Click only the asked person's link; absence is measured, not substituted."""
+    """Activate only the asked person's link; absence is measured, not substituted."""
     link = page.locator(person_link_selector(name)).last
     if link.count() == 0:
         return False
-    link.click()
+    activate_element_with_keyboard(link, person_link_selector(name), timeout_ms=30000)
     return True
 
 
@@ -887,7 +887,7 @@ def collect(base, token, out_dir, allow_write=False, tailscale_running="unknown"
                     rp["person_links_fp"] = link_fingerprint(hrefs)
                     want = (os.environ.get("HUB_SCREENS_REAL_PERSON_SLUG")
                             or re.sub(r"[^a-z0-9]+", "-", real.casefold()).strip("-"))
-                    # Recorded BEFORE any click, so an error later cannot lose it.
+                    # Recorded BEFORE any activation, so an error later cannot lose it.
                     rp["miss_inputs"] = miss_inputs(want, hrefs, new_links,
                                                     max(0, len(page.inner_text("main")) - rtext0), elapsed,
                                                     wait_s=bud["budget_s"])
@@ -896,12 +896,12 @@ def collect(base, token, out_dir, allow_write=False, tailscale_running="unknown"
                     if not rp["anchor"] and rp["any_person_link"]:
                         # Instrument, don't guess: open what WAS linked and read
                         # its own heading against the asked person.
-                        page.locator(ANY_PERSON_LINK).last.click()
+                        activate_element_with_keyboard(page.locator(ANY_PERSON_LINK).last, "linked person", timeout_ms=30000)
                         time.sleep(4)
                         pf = _person_page_facts(page, real, public_name=False)
                         rp["link_miss"] = classify_link_miss(want, hrefs, pf.get("heading_names_person"))
                     if rp["anchor"]:
-                        page.locator(mine).last.click()
+                        activate_element_with_keyboard(page.locator(mine).last, "asked-person link", timeout_ms=30000)
                         time.sleep(4)
                         rp["page"] = _person_page_facts(page, real, public_name=False)
                         # NO screenshot: the page shows a real person's name, and the
@@ -920,7 +920,7 @@ def collect(base, token, out_dir, allow_write=False, tailscale_running="unknown"
                 card = btn.evaluate("b => { let n=b; for (let i=0;i<8&&n;i++,n=n.parentElement)"
                                     " { const h=n.querySelector&&n.querySelector('h3,h2');"
                                     " if (h) return h.textContent; } return ''; }")
-                btn.click()
+                activate_element_with_keyboard(btn, "Not me button", timeout_ms=30000)
                 time.sleep(3)
                 page.reload(wait_until="domcontentloaded")
                 time.sleep(4)

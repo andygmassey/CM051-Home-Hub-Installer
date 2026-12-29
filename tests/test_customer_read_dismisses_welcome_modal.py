@@ -1,24 +1,18 @@
 #!/usr/bin/env python3
-"""The customer read must dismiss the Hub's first-run welcome the way a customer does.
+"""Every Hub browser activation must work when synthetic pointer input is refused.
 
-v1.0.121 trial: click a[href="/"] timed out because the GovernorWelcomeModal
-(<div role="dialog" aria-labelledby="governor-welcome-title">) intercepted pointer
-events. This drives the real click_target() in Chromium against synthetic pages
-shaped like that modal (its "Not now" and "Close welcome" buttons, both closing it
-the way React does: unmounting on a click handler).
+The real helpers run in Chromium against synthetic links, buttons and the
+GovernorWelcomeModal. Locator.click and ElementHandle.click are replaced with a
+control that always raises, so only visible/topmost focused-Enter activation can
+pass. The asked-person and Not me paths in hub_screens are exercised too.
 
-Cases:
-  1. modal present: focused-Enter navigation succeeds after the modal is closed
-     by a real click on its own button, and the dialog is gone.
-  2. only the corner X ("Close welcome") present: dismissed through it.
-  3. no modal (control): focused Enter succeeds without pointer input.
-  4. modal with no known button: fails LOUD, naming the cause.
-  5. modal whose button does not close it: fails LOUD ("still open").
-  6. modal appears after the first dismissal check: retry dismisses it through
-     its real button, then navigation lands. Hub navigation uses the same helper.
+Cases cover both welcome buttons, delayed appearance, absent and stuck modals,
+full failure evidence, Data sources tab, asked-person links and the Not me
+element handle. An AST control proves neither browser library retains a raw
+pointer-click call site.
 
-CUSTOMER_READ_SUBJECT=<path> points at another copy of customer_read.py (the trial
-tree's copy gives RED: case 1 and 2 time out on 'intercepts pointer events').
+CUSTOMER_READ_SUBJECT and HUB_SCREENS_SUBJECT select pre-repair copies for the
+fail-before control: raw pointer paths are refused and the AST check names them.
 
 Exit: 0 holds | 1 broken | 2 CANNOT RUN
 """
@@ -30,7 +24,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUBJ = os.environ.get("CUSTOMER_READ_SUBJECT") or os.path.join(HERE, "..", "scripts", "box_walk_probes", "lib", "customer_read.py")
 try:
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import ElementHandle, Locator, sync_playwright
 except ImportError as exc:
     print("CANNOT RUN: no Playwright (%s)" % exc)
     sys.exit(2)
@@ -104,6 +98,17 @@ check("full click errors redact sessions, person slugs and URL tokens",
       scrubbed)
 
 
+original_locator_click = Locator.click
+original_element_click = ElementHandle.click
+
+
+def refuse_pointer_input(*args, **kwargs):
+    raise RuntimeError("synthetic pointer input refused; keyboard activation is required")
+
+
+Locator.click = refuse_pointer_input
+ElementHandle.click = refuse_pointer_input
+
 with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
     try:
         browser = pw.chromium.launch(headless=True)
@@ -114,7 +119,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
 
     err = run(page, out, "both")
     check("modal present: keyboard navigation succeeds", err == "", err)
-    check("modal present: closed by a real click on its own 'Not now' button",
+    check("modal present: closed by a focused-Enter activation on its own 'Not now' button",
           page.evaluate("window.__closedBy") == "notnow", str(page.evaluate("window.__closedBy")))
     check("modal present: the dialog is gone and navigation landed",
           page.locator('[role="dialog"]').count() == 0 and page.evaluate("window.__went === true"))
@@ -127,7 +132,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
 
     err = run(page, out, "delayed")
     check("delayed modal: keyboard navigation succeeds", err == "", err)
-    check("delayed modal: dismissed through its real 'Not now' button and nav landed",
+    check("delayed modal: dismissed through focused Enter on 'Not now' and nav landed",
           page.evaluate("window.__closedBy") == "notnow" and page.evaluate("window.__went === true"))
 
     err = run(page, out, "none")
@@ -167,7 +172,57 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
               and "/wiki/s/<redacted>/" in console_evidence
               and "/People/<redacted>/" in console_evidence,
               console_evidence)
+
+    page.set_content('''<button id="sources" onkeydown="window.__buttonKey=event.key" onclick="window.__buttonClicks=(window.__buttonClicks||0)+1;window.__buttonDetail=event.detail">Data sources</button>''')
+    button_error = ""
+    try:
+        target = page.locator("#sources")
+        if hasattr(mod, "activate_element_with_keyboard"):
+            mod.activate_element_with_keyboard(target, "Data sources tab", timeout_ms=2500)
+        else:
+            target.click(timeout=2500)
+    except Exception as exc:
+        button_error = str(exc)
+    check("Data sources tab activates while every pointer click is refused", button_error == "", button_error)
+    check("Data sources tab uses focused Enter with keyboard-generated click detail zero",
+          page.evaluate("window.__buttonKey") == "Enter" and page.evaluate("window.__buttonClicks") == 1
+          and page.evaluate("window.__buttonDetail") == 0)
+
+    page.set_content('''<main><a href="/People/jane-doe/" onkeydown="window.__personKey=event.key" onclick="event.preventDefault();window.__personOpened=true;window.__personDetail=event.detail">Jane Doe</a></main>''')
+    person_error = ""
+    try:
+        person_opened = hub_mod.click_own_person_link(page, "Jane Doe")
+    except Exception as exc:
+        person_opened, person_error = False, str(exc)
+    check("asked-person link activates while every pointer click is refused",
+          person_opened and person_error == "" and page.evaluate("window.__personOpened === true"), person_error)
+    check("asked-person link uses focused Enter with keyboard-generated click detail zero",
+          page.evaluate("window.__personKey") == "Enter" and page.evaluate("window.__personDetail") == 0)
+
+    page.set_content('''<button id="notme" onkeydown="window.__notMeKey=event.key" onclick="window.__notMeDetail=event.detail">Not me</button>''')
+    notme_error = ""
+    try:
+        target = page.wait_for_selector("#notme", timeout=2500)
+        if hasattr(mod, "activate_element_with_keyboard"):
+            mod.activate_element_with_keyboard(target, "Not me button", timeout_ms=2500)
+        else:
+            target.click(timeout=2500)
+    except Exception as exc:
+        notme_error = str(exc)
+    check("Not me element handle activates while every pointer click is refused", notme_error == "", notme_error)
+    check("Not me uses focused Enter with keyboard-generated click detail zero",
+          page.evaluate("window.__notMeKey") == "Enter" and page.evaluate("window.__notMeDetail") == 0)
     browser.close()
+
+Locator.click = original_locator_click
+ElementHandle.click = original_element_click
+
+import ast
+for source_path in (SUBJ, HUB_SUBJ):
+    tree = ast.parse(open(source_path, encoding="utf-8").read(), filename=source_path)
+    raw_clicks = [node.lineno for node in ast.walk(tree)
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "click"]
+    check("no raw pointer activation remains in %s" % os.path.basename(source_path), not raw_clicks, str(raw_clicks))
 
 hub_source = open(HUB_SUBJ, encoding="utf-8").read()
 nav_source = hub_source.split("def nav(", 1)[1].split("# -- wiki", 1)[0]

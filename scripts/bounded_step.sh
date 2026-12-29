@@ -11,12 +11,17 @@
 # Otherwise the exit code is the command's. bash 3.2 and BSD tools only.
 set -uo pipefail
 
-[ "$#" -ge 4 ] && [ "$3" = -- ] || { echo "usage: bounded_step.sh <bound_s> <progress_file> -- <cmd> [args...]" >&2; exit 2; }
-BOUND="$1"; PROG="$2"; shift 3
-case "$BOUND" in ''|*[!0-9]*) echo "bounded_step: bound_s must be a whole number, got '${BOUND}'" >&2; exit 2 ;; esac
-: > "$PROG" || { echo "bounded_step: cannot write ${PROG}" >&2; exit 2; }
-EXPIRED="${PROG}.expired"
-rm -f "$EXPIRED"
+if [ "${1:-}" = "--kill-tree" ]; then
+    [ "$#" -eq 2 ] || { echo "usage: bounded_step.sh --kill-tree <pid>" >&2; exit 2; }
+    case "$2" in ''|*[!0-9]*) echo "bounded_step: kill-tree pid must be a whole number" >&2; exit 2 ;; esac
+else
+    [ "$#" -ge 4 ] && [ "$3" = -- ] || { echo "usage: bounded_step.sh <bound_s> <progress_file> -- <cmd> [args...]" >&2; exit 2; }
+    BOUND="$1"; PROG="$2"; shift 3
+    case "$BOUND" in ''|*[!0-9]*) echo "bounded_step: bound_s must be a whole number, got '${BOUND}'" >&2; exit 2 ;; esac
+    : > "$PROG" || { echo "bounded_step: cannot write ${PROG}" >&2; exit 2; }
+    EXPIRED="${PROG}.expired"
+    rm -f "$EXPIRED"
+fi
 
 descendants() { # descendants <pid>: every live descendant, depth first
     local k
@@ -24,14 +29,28 @@ descendants() { # descendants <pid>: every live descendant, depth first
 }
 
 kill_group() { # kill_group <leader>: the whole group plus every descendant, even a setsid'd one
-    local pids sig p
+    local pids sig p survivors state attempt
     pids="$(descendants "$1")"
     for sig in TERM KILL; do
         kill -CONT -- "-$1" 2>/dev/null
+        kill -CONT "$1" 2>/dev/null
         kill "-$sig" -- "-$1" 2>/dev/null
-        for p in $pids; do kill "-$sig" "$p" 2>/dev/null; done
+        for p in "$1" $pids; do kill "-$sig" "$p" 2>/dev/null; done
         [ "$sig" = TERM ] && sleep 2
     done
+    for attempt in 1 2 3; do
+        survivors=""
+        for p in "$1" $pids; do
+            kill -0 "$p" 2>/dev/null || continue
+            state="$(ps -o stat= -p "$p" 2>/dev/null)"
+            case "$state" in *Z*) continue ;; esac
+            survivors="${survivors} ${p}"
+        done
+        [ -z "$survivors" ] && return 0
+        sleep 1
+    done
+    echo "bounded_step: processes survived TERM/KILL:${survivors}" >&2
+    return 1
 }
 
 bounded() { # bounded <secs> <cmd...>: a diagnostic must not become the next hang
@@ -70,6 +89,11 @@ dump() { # dump <leader>
     cat "$PROG"
     echo "::endgroup::"
 }
+
+if [ "${1:-}" = "--kill-tree" ]; then
+    kill_group "$2"
+    exit $?
+fi
 
 set -m   # job control: the command becomes the leader of its own process group
 export STEP_PROGRESS_FILE="$PROG"

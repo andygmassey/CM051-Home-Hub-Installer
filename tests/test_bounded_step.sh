@@ -23,6 +23,7 @@ cleanup() {
         p="$(cat "$f")"; kill -KILL -- "-$p" 2>/dev/null
     done
     [ -z "${MUT_WRAPPER:-}" ] || kill -KILL "$MUT_WRAPPER" 2>/dev/null
+    [ -z "${STUBBORN_PID:-}" ] || kill -KILL "$STUBBORN_PID" 2>/dev/null
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -77,6 +78,25 @@ sleep $((MBOUND + 8))
 if kill -0 "$MUT_WRAPPER" 2>/dev/null; then ok "C mutant: wrapper still alive ${MBOUND}+8s in (outlives the bound, as the mutation predicts)"
 else bad "C mutant survived: wrapper ended anyway, so kill_group is not what bounds the step"; fi
 grep -q 'BOUNDED-STEP EXPIRED' "$WORK/c.out" && ok "C mutant still dumped (the dump is not the kill)" || bad "C mutant: no dump"
+
+echo "== E: kill-tree escalates past a TERM-ignoring child and verifies no survivor"
+cat > "$WORK/stubborn.sh" <<'STUBBORN'
+#!/bin/bash
+trap '' TERM
+while :; do sleep 1; done
+STUBBORN
+chmod +x "$WORK/stubborn.sh"
+/bin/bash "$WORK/stubborn.sh" &
+STUBBORN_PID=$!
+sleep 1
+/bin/bash "$WRAP" --kill-tree "$STUBBORN_PID" > "$WORK/e.out" 2>&1; ERC=$?
+if [ "$ERC" -eq 0 ] && ! kill -0 "$STUBBORN_PID" 2>/dev/null; then
+    ok "E TERM-ignoring child is KILLed and kill-tree exits 0 only with no survivor"
+else
+    bad "E kill-tree rc=${ERC}; child still alive=$(kill -0 "$STUBBORN_PID" 2>/dev/null && echo yes || echo no): $(cat "$WORK/e.out")"
+fi
+wait "$STUBBORN_PID" 2>/dev/null
+STUBBORN_PID=""
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

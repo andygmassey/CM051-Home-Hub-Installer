@@ -1401,19 +1401,18 @@ def wait_for_fresh_diff(fetch, seed_ts, bound_s=DIFF_WAIT_S, poll_s=DIFF_POLL_S,
 
 
 # ---------------------------------------------------------------------------
-# Navigation activation evidence. Harness WebKit can translate pointer input to
-# unrelated coordinates (task 56), so synthetic pointer landing is not the claim.
-# Assert the link visible, enabled, in viewport and topmost, then use focused
+# Activation evidence. Harness WebKit can translate pointer input to unrelated
+# coordinates (task 56), so synthetic pointer landing is not the claim. Assert
+# each link or button visible, enabled, in viewport and topmost, then use focused
 # Enter. Failure keeps the complete exception tail and the same product evidence.
 # ---------------------------------------------------------------------------
 
 EXC_TAIL_LINES = 14
 EXC_TAIL_CHARS = 1800
 
-_TARGET_STATE_JS = """(sel) => {
+_TARGET_STATE_FROM_ELEMENT_JS = """(el) => {
   const d = (e) => e ? (e.tagName.toLowerCase() + (e.id ? '#' + e.id : '')
       + (e.classList && e.classList.length ? '.' + Array.from(e.classList).slice(0, 3).join('.') : '')) : null;
-  const el = document.querySelector(sel);
   if (!el) return {present: false};
   const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
   const visible = r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
@@ -1428,6 +1427,7 @@ _TARGET_STATE_JS = """(sel) => {
   return {present: true, target: d(el), visible: visible, enabled: enabled,
           in_viewport: in_viewport, covered_by: covered_by};
 }"""
+_TARGET_STATE_JS = "(sel) => (%s)(document.querySelector(sel))" % _TARGET_STATE_FROM_ELEMENT_JS
 
 
 def exc_tail(exc, lines=EXC_TAIL_LINES, chars=EXC_TAIL_CHARS):
@@ -1437,16 +1437,27 @@ def exc_tail(exc, lines=EXC_TAIL_LINES, chars=EXC_TAIL_CHARS):
     return tail[-chars:]
 
 
+def _format_target_state(label, st):
+    if not st.get("present"):
+        return "target %s: NOT PRESENT in the page" % label
+    return "target %s (%s): visible=%s enabled=%s in_viewport=%s covered_by=%s" % (
+        label, st["target"], st["visible"], st["enabled"], st["in_viewport"], st["covered_by"] or "nothing")
+
+
+def _assert_actionable_state(st, label):
+    if not st.get("present"):
+        raise RuntimeError("target %s: NOT PRESENT in the page" % label)
+    if not st["visible"] or not st["enabled"] or not st["in_viewport"] or st["covered_by"]:
+        raise RuntimeError("target is not visible, enabled, in viewport and topmost: " + _format_target_state(label, st))
+
+
 def describe_click_target(page, selector):
     """One line: was the element there, visible, enabled, covered, and by which selector."""
     try:
         st = page.evaluate(_TARGET_STATE_JS, selector)
     except Exception as exc:
         return "target %s: state could not be read (%s)" % (selector, str(exc)[:80])
-    if not st.get("present"):
-        return "target %s: NOT PRESENT in the page" % selector
-    return "target %s (%s): visible=%s enabled=%s in_viewport=%s covered_by=%s" % (
-        selector, st["target"], st["visible"], st["enabled"], st["in_viewport"], st["covered_by"] or "nothing")
+    return _format_target_state(selector, st)
 
 
 # ---------------------------------------------------------------------------
@@ -1456,8 +1467,8 @@ def describe_click_target(page, selector):
 # first nav click times out on "intercepts pointer events" (v1.0.121 trial).
 # A customer dismisses it with its own button: "Not now" (visible label) or the
 # corner X, whose accessible name is "Close welcome". Found by ROLE and NAME,
-# clicked like a customer, then ASSERTED closed. No JS removal, no CSS hiding,
-# no force click. Absent modal: nothing to do.
+# activated with focused Enter, then ASSERTED closed. No JS removal, no CSS
+# hiding, no force click. Absent modal: nothing to do.
 # ---------------------------------------------------------------------------
 
 WELCOME_DIALOG_SELECTOR = '[role="dialog"][aria-labelledby="governor-welcome-title"]'
@@ -1467,7 +1478,7 @@ WELCOME_CLOSE_NAMES = ("Not now", "Close welcome")
 def dismiss_welcome_modal(page, timeout_ms=5000):
     """Dismiss the first-run welcome the way a customer does. Returns "absent",
     or "dismissed:<button name>". Raises RuntimeError when the modal is there
-    and cannot be closed (no known button, or still open after the click)."""
+    and cannot be closed (no known button, or still open after activation)."""
     dialog = page.locator(WELCOME_DIALOG_SELECTOR)
     if dialog.count() == 0:
         return "absent"
@@ -1475,25 +1486,35 @@ def dismiss_welcome_modal(page, timeout_ms=5000):
         btn = dialog.first.get_by_role("button", name=name, exact=True)
         if btn.count() == 0:
             continue
-        btn.first.click(timeout=timeout_ms)
+        activate_element_with_keyboard(btn.first, "welcome button %r" % name, timeout_ms=timeout_ms)
         try:
             dialog.first.wait_for(state="detached", timeout=timeout_ms)
         except Exception:
             pass
         if page.locator(WELCOME_DIALOG_SELECTOR).count() != 0:
-            raise RuntimeError("welcome modal still open after clicking button %r" % name)
+            raise RuntimeError("welcome modal still open after activating button %r" % name)
         return "dismissed:" + name
     raise RuntimeError("welcome modal is open and has no button named any of %s" % (list(WELCOME_CLOSE_NAMES),))
 
 
 def assert_actionable_target(page, selector):
-    """Prove the product link is visible and topmost before keyboard activation."""
+    """Prove the product target is visible and topmost before keyboard activation."""
     st = page.evaluate(_TARGET_STATE_JS, selector)
-    if not st.get("present"):
-        raise RuntimeError("target %s: NOT PRESENT in the page" % selector)
-    if not st["visible"] or not st["enabled"] or not st["in_viewport"] or st["covered_by"]:
-        raise RuntimeError("target is not visible, enabled, in viewport and topmost: " + describe_click_target(page, selector))
+    _assert_actionable_state(st, selector)
     return st
+
+
+def activate_element_with_keyboard(target, label, timeout_ms=30000, evidence_kind="activation"):
+    st = target.evaluate(_TARGET_STATE_FROM_ELEMENT_JS)
+    _assert_actionable_state(st, label)
+    if type(target).__name__ == "ElementHandle":
+        target.focus()
+    else:
+        target.focus(timeout=timeout_ms)
+    if not target.evaluate("el => document.activeElement === el"):
+        raise RuntimeError("target %s could not receive keyboard focus" % label)
+    target.press("Enter", timeout=timeout_ms)
+    print("  %s evidence %s visible=True enabled=True in_viewport=True covered_by=nothing activation=focused-Enter" % (evidence_kind, label))
 
 
 def click_with_welcome_retry(page, selector, timeout_ms=30000):
@@ -1501,12 +1522,7 @@ def click_with_welcome_retry(page, selector, timeout_ms=30000):
     loc = page.locator(selector).first
 
     def activate():
-        st = assert_actionable_target(page, selector)
-        loc.focus(timeout=timeout_ms)
-        if not loc.evaluate("el => document.activeElement === el"):
-            raise RuntimeError("target %s could not receive keyboard focus" % selector)
-        loc.press("Enter", timeout=timeout_ms)
-        print("  nav evidence %s visible=True enabled=True in_viewport=True covered_by=nothing activation=focused-Enter" % selector)
+        activate_element_with_keyboard(loc, selector, timeout_ms=timeout_ms, evidence_kind="nav")
 
     dismiss_welcome_modal(page)
     loc.wait_for(state="visible", timeout=timeout_ms)
@@ -1688,7 +1704,7 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
             if name == "doctor":
                 tab = page.locator("button", has_text="Data sources")
                 if tab.count():
-                    tab.first.click()
+                    activate_element_with_keyboard(tab.first, "Data sources tab", timeout_ms=30000)
                     time.sleep(5)
                     rows = page.evaluate("() => Array.from(document.querySelectorAll('main table tr')).map(tr => Array.from(tr.querySelectorAll('td')).map(td => td.innerText.trim()))")
                     f["screens"]["doctor_sources"] = {"rows": [[r[0], r[-1]] for r in rows if len(r) >= 2]}
@@ -1726,10 +1742,11 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
         # read each route's header, where the status pill lives.
         for path, name in HUB_ROUTES:
             try:
-                dismiss_welcome_modal(wpage)
                 lk = wpage.locator('a[href="%s"]' % path)
                 if lk.count():
-                    lk.first.click()
+                    click_with_welcome_retry(wpage, 'a[href="%s"]' % path, timeout_ms=30000)
+                else:
+                    dismiss_welcome_modal(wpage)
                 wpage.wait_for_timeout(6000)
                 f["screens"].setdefault(name, {})["header_browser"] = wpage.evaluate(
                     "() => { const h = document.querySelector('header'); return h ? h.innerText : null }")
@@ -1743,16 +1760,14 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
                     if (cmd === 'get_front_page') return {available: true, feed: feed};
                     if (cmd.startsWith('get_')) return null;
                     throw new Error('read-only probe refuses ' + cmd); }, transformCallback: () => 0 }; }""", feed_json)
-                dismiss_welcome_modal(wpage)
-                wpage.locator('a[href="/people"]').first.click()
+                click_with_welcome_retry(wpage, 'a[href="/people"]', timeout_ms=30000)
                 wpage.wait_for_timeout(3000)
-                wpage.locator('a[href="/"]').first.click()
+                click_with_welcome_retry(wpage, 'a[href="/"]', timeout_ms=30000)
                 wpage.wait_for_timeout(8000)
                 f["needs_now_app_settled"] = wpage.evaluate(NEEDS_NOW_JS, [".fpc-card", "h3,h4,[class*='title']"])
             except Exception as exc:
                 f["wiki"].setdefault("errors", []).append("settled home: {}".format(str(exc)[:120]))
-        dismiss_welcome_modal(wpage)
-        wpage.locator('a[href="/wiki"]').first.click()
+        click_with_welcome_retry(wpage, 'a[href="/wiki"]', timeout_ms=30000)
         fr, t0 = None, time.time()
         try:
             wpage.wait_for_selector("iframe", timeout=wiki_wait_s * 1000)
