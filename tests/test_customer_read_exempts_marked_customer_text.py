@@ -78,8 +78,8 @@ SUBJ = "fix(ci): require_pairing on 2026-10-02"
 CONV = ('<li><strong>Email</strong> -- Thread "' + (M % SUBJ) + '". 1 message. %s</li>')
 # (label, html, DECLARED index, expected verdict)
 W9_CASES = [
-    ("W9: a marked subject's ISO date PASSES the ISO check",
-     page(CONV % "2 October 2026."), 0, True),
+    ("W9: a marked subject adds no failure beyond the registered Digest DEFERRED",
+     page(CONV % "2 October 2026."), 0, cr.DEFERRED),
     ("W9: a marked subject's snake_case word PASSES the internal-values check",
      page(CONV % "2 October 2026."), 2, True),
     ("W9: Ostler's own ISO date beside the marked subject still FAILS",
@@ -127,9 +127,12 @@ def main():
     if good != [True]:
         print("CANNOT-RUN: the good fixture does not pass the em dash assertion ({!r})".format(good))
         return 2
-    good02 = [ok for name, ok, _ in cr.judge(cr._good()) if name in (cr.DECLARED[0], cr.DECLARED[2])]
-    if good02 != [True, True]:
-        print("CANNOT-RUN: the good fixture does not pass the ISO and internal-value assertions ({!r})".format(good02))
+    good_rows = [(ok, detail) for name, ok, detail in cr.judge(cr._good())
+                 if name in (cr.DECLARED[0], cr.DECLARED[2])]
+    good02 = [ok for ok, _ in good_rows]
+    if good02 != [cr.DEFERRED, True] or "unregistered" in good_rows[0][1] \
+            or "requires exactly" in good_rows[0][1]:
+        print("CANNOT-RUN: the good fixture does not carry only the registered Digest DEFERRED and a passing internal-value assertion ({!r})".format(good02))
         return 2
     fails = []
     try:
