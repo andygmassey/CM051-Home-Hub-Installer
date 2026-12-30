@@ -25,8 +25,8 @@
 #   WALK:    the v1.0.117 box. Uninstaller present, assistant + supervisor +
 #            another Ostler job loaded, colima up. Must: run the uninstaller,
 #            leave no Ostler job loaded, find the ports free, continue (rc 0).
-#   POWER:   the uninstaller restores sleep=1 displaysleep=10. The harness must
-#            immediately re-assert and verify 0/0 before the remaining reset;
+#   POWER:   the uninstaller restores sleep=1 displaysleep=10. The harness holds
+#            the watcher interlock through re-assertion and verification of 0/0;
 #            a failed command or persistent drift refuses before staging.
 #   STUCK:   a listener that survives everything. Must exit non-zero via die,
 #            loudly, before staging.
@@ -203,6 +203,12 @@ box_walk() {  # the v1.0.117 box
 #!/bin/bash
 echo "FAKE_UNINSTALLER_RAN assume_yes=\${OSTLER_UNINSTALL_ASSUME_YES:-}"
 launchctl bootout "gui/\$(id -u)/com.creativemachines.ostler.wiki-recompile-catchup" || true
+if mkdir "\$HOME/.ostler-walk-power-transition.lock" 2>/dev/null; then
+    echo WATCHER_LOCK_NOT_HELD
+    rmdir "\$HOME/.ostler-walk-power-transition.lock"
+else
+    echo WATCHER_LOCK_HELD
+fi
 pmset -a sleep 1 displaysleep 10
 exit \$(cat "$b/uninstall_rc" 2>/dev/null || echo 0)
 EOF
@@ -238,8 +244,11 @@ for sh in "${SHELLS[@]}"; do
     if [ "$(sed -n '1p' "$b/pmset.calls")" = 'pmset -a sleep 1 displaysleep 10' ] \
        && [ "$(sed -n '2p' "$b/pmset.calls")" = 'pmset -a sleep 0 displaysleep 0' ] \
        && [ "$(cat "$b/power")" = "$(printf 'sleep 0\ndisplaysleep 0')" ] \
+       && grep -q 'WATCHER_LOCK_HELD' "$b/out" \
+       && ! grep -q 'WATCHER_LOCK_NOT_HELD' "$b/out" \
+       && [ ! -e "$b/fakehome/.ostler-walk-power-transition.lock" ] \
        && grep -q 'walk power re-asserted after shipped uninstaller: sleep=0 displaysleep=0' "$b/out"; then
-        ok "[$tag] POWER: uninstaller drift is immediately re-asserted, logged and verified before the remaining reset"
+        ok "[$tag] POWER: the watcher interlock covers uninstaller drift through verified re-assertion, then releases"
     else
         bad "[$tag] POWER: re-assertion missing or unverified: $(cat "$b/pmset.calls" 2>/dev/null | tr '\n' ';')"
     fi

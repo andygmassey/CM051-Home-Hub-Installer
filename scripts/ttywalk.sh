@@ -815,10 +815,18 @@ if [[ "$DO_RESET" -eq 1 ]]; then
                  ~/.ostler/uninstall.sh; do
             if [[ -x "$u" ]]; then
                 echo "running shipped uninstaller: $u"
+                _power_lock="$HOME/.ostler-walk-power-transition.lock"
+                _power_lock_wait=0
+                while ! mkdir "$_power_lock" 2>/dev/null; do
+                    if [[ "$_power_lock_wait" -ge 60 ]]; then
+                        echo "RESET FAILED: could not acquire the walk power transition lock at ${_power_lock} within 60 seconds"
+                        exit 2
+                    fi
+                    sleep 1
+                    _power_lock_wait=$((_power_lock_wait + 1))
+                done
                 # CAPTURE, THEN PRINT, so the rc is the uninstaller and not tail.
                 _u_out="$(OSTLER_UNINSTALL_ASSUME_YES=1 bash "$u" 2>&1)" && _u_rc=0 || _u_rc=$?
-                echo "$_u_out" | tail -25
-                echo "uninstaller rc=${_u_rc}"
                 _ran_uninstaller="$u"
                 if sudo -n pmset -a sleep 0 displaysleep 0; then
                     _power_after="$(pmset -g custom 2>/dev/null)"
@@ -835,6 +843,12 @@ if [[ "$DO_RESET" -eq 1 ]]; then
                     echo "RESET FAILED: could not re-assert walk power after shipped uninstaller: sudo pmset rc=${_power_rc}"
                     _reset_fail="${_reset_fail} power-reassert-failed"
                 fi
+                if ! rmdir "$_power_lock" 2>/dev/null; then
+                    echo "RESET FAILED: could not release the walk power transition lock at ${_power_lock}"
+                    _reset_fail="${_reset_fail} power-lock-not-released"
+                fi
+                echo "$_u_out" | tail -25
+                echo "uninstaller rc=${_u_rc}"
                 if [[ "$_u_rc" != "0" ]]; then
                     _reset_fail="${_reset_fail} uninstaller-rc-${_u_rc}"
                 fi
