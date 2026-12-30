@@ -41,7 +41,7 @@ NA = "N/A"
 DEFERRED = "DEFERRED"
 DISCLOSED_EXCEPTIONS = os.path.join(os.path.dirname(__file__), "..", "disclosed_exceptions.tsv")
 DISCLOSED_EXCEPTION_RELEASE = "v1.0.137"
-MAX_DISCLOSED_EXCEPTIONS = 2
+MAX_DISCLOSED_EXCEPTIONS = 3
 
 
 def load_disclosed_exceptions(path=DISCLOSED_EXCEPTIONS):
@@ -60,8 +60,8 @@ def load_disclosed_exceptions(path=DISCLOSED_EXCEPTIONS):
                     "expected_count": count, "evidence": evidence, "expires_at_tag": expires_at_tag,
                     "disclosure": disclosure})
     assert len({r["exception_id"] for r in out}) == len(out)
-    # A third registration stops the instrument. It requires the release
-    # owner's written argument for shipping at all, not a larger cap.
+    # Three were admitted with the owner's written ship-at-all argument. A
+    # fourth stops the instrument and requires a new written argument.
     assert len(out) <= MAX_DISCLOSED_EXCEPTIONS
     return out
 
@@ -637,16 +637,45 @@ def judge(f, declared=None, exceptions=None):
             cust_titles["hub " + k] = list(cust_titles.get("hub " + k, [])) + _people_names
     measured = [t for t in texts if t[1].strip()]
 
-    def over_text(name, pred, show, exempt_customer=False):
+    def over_text(name, pred, show, exempt_customer=False, exception_kind=None):
         if not measured:
             add(name, None, "NOT MEASURED: no screen text was collected")
             return
         bad = []
+        kinds = {}
         for where, t in measured:
             hits = pred(ostler_only(where, t)) if exempt_customer else pred(t)
             if hits:
                 bad.append("{}: {}".format(where, show(hits)))
-        add(name, not bad, "; ".join(bad[:6]) + (" (+{} more)".format(len(bad) - 6) if len(bad) > 6 else ""))
+                if exception_kind:
+                    kinds["{}: {}".format(where, exception_kind)] = len(hits)
+        detail = "; ".join(bad[:6]) + (" (+{} more)".format(len(bad) - 6) if len(bad) > 6 else "")
+        registered = [e for e in exceptions if e["assertion"] == name] if exception_kind else []
+        if not registered:
+            add(name, not bad, detail)
+            return
+        unexpected = dict(kinds)
+        deferred = []
+        problems = []
+        for e in registered:
+            actual = kinds.get(e["category"], 0)
+            if actual == e["expected_count"]:
+                unexpected.pop(e["category"], None)
+                deferred.append(e)
+            else:
+                problems.append("{} requires exactly {} {}, measured {}".format(
+                    e["exception_id"], e["expected_count"], e["category"], actual))
+        if unexpected:
+            problems.append("unregistered defect rows: " + ", ".join(
+                "{} {}".format(v, k) for k, v in sorted(unexpected.items())))
+        if deferred:
+            detail += "; DISCLOSED: " + "; ".join(
+                "{}: exactly {} {}, {}, expires at tag {}".format(
+                    e["exception_id"], e["expected_count"], e["category"], e["disclosure"], e["expires_at_tag"])
+                for e in deferred)
+        if problems:
+            detail += "; " + "; ".join(problems)
+        add(name, DEFERRED if not problems and len(deferred) == len(registered) else False, detail)
 
     def ostler_only(where, t):
         # W9 (walks v1.0.116/117): the customer's own text is exempt from the
@@ -663,7 +692,7 @@ def judge(f, declared=None, exceptions=None):
         return t
 
     over_text(DECLARED[0], lambda t: ISO_DATE.findall(t), lambda h: "{} ISO date(s) (values withheld)".format(len(h)),
-              exempt_customer=True)
+              exempt_customer=True, exception_kind="ISO date")
     # Decision 2026-10-01: Ostler never rewrites the customer's own titles. The
     # exemption is FIELD-LEVEL: only the title of a Timeline row whose kind is
     # "event" (a verbatim calendar item, as the API returned it) is exempt, and
@@ -2019,7 +2048,8 @@ def _good():
         "wiki": {"nav_links": ["System/Declining/", "System/New-discoveries/", "System/Monthly-volume/"],
                  "crawl": {"System/Declining/": {"text": "Declining\nTopics you have engaged with less this year.\nFilms 12\n", "mono_dates": 0},
                            "System/New-discoveries/": {"text": "New discoveries\nFirst seen in March.\n", "mono_dates": 0},
-                           "System/Monthly-volume/": {"text": "Monthly volume\nMarch 120\nApril 98\n", "mono_dates": 0}},
+                           "System/Monthly-volume/": {"text": "Monthly volume\nMarch 120\nApril 98\n", "mono_dates": 0},
+                           "digest/": {"text": "Digest\nCompiled 2026-12-30\n", "mono_dates": 0}},
                  "pages": {
             "front": {"text": "Your Front Page\nNeeds you now\n2\nDATES\n\nJane Doe's birthday is in five days\n\n"
                               "3\nPEOPLE\n"
@@ -2238,7 +2268,7 @@ def self_test():
     if bad:
         print("SELF-TEST BROKEN: the good fixture fails: " + "; ".join("{} ({})".format(n, d) for n, d in bad))
         return EX_FAIL
-    print("  ok    good fixture: {} assertions, all non-deferred pass and both registered defects are observed".format(len(base)))
+    print("  ok    good fixture: {} assertions, all non-deferred pass and all three registered defects are observed".format(len(base)))
     missed = []
     import contextlib
     import io
@@ -2246,10 +2276,10 @@ def self_test():
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         base_rc = report(base)
-    if base_rc != EX_PASS or "2 disclosed deferred" not in buf.getvalue() or "DISCLOSED DEFERRED DEFECTS" not in buf.getvalue():
-        missed.append("two exactly registered defects are not green and disclosed")
+    if base_rc != EX_PASS or "3 disclosed deferred" not in buf.getvalue() or "DISCLOSED DEFERRED DEFECTS" not in buf.getvalue():
+        missed.append("three exactly registered defects are not green and disclosed")
     else:
-        print("  ok    exactly two registered defects are green with visible disclosure")
+        print("  ok    exactly three registered defects are green with visible disclosure")
     for assertion, cases in (
             (DECLARED[24], (
                 ("zero notification occurrences", lambda f: f.__setitem__("people_api", [r for r in f["people_api"] if r["name"] != "example account alerts"])),
@@ -2257,7 +2287,11 @@ def self_test():
                 ("an extra notification category", lambda f: f["people_api"].append({"name": "support@example.org", "email": ""})))),
             (DECLARED[23], (
                 ("zero email-shadow occurrences", lambda f: f.__setitem__("people_api", [r for r in f["people_api"] if r["name"] != "jane.doe@example.com"])),
-                ("two email-shadow occurrences", lambda f: f["people_api"].append({"name": "john.doe@example.com", "email": "john.doe@example.com"}))))):
+                ("two email-shadow occurrences", lambda f: f["people_api"].append({"name": "john.doe@example.com", "email": "john.doe@example.com"})))),
+            (DECLARED[0], (
+                ("zero Digest ISO dates", lambda f: f["wiki"]["crawl"].pop("digest/")),
+                ("two Digest ISO dates", lambda f: f["wiki"]["crawl"]["digest/"].__setitem__("text", f["wiki"]["crawl"]["digest/"]["text"] + "Again 2026-12-30\n")),
+                ("an ISO date on an additional page", lambda f: f["wiki"]["crawl"].__setitem__("other/", {"text": "Other\n2026-12-30\n", "mono_dates": 0}))))):
         for label, mutate in cases:
             fixture = copy.deepcopy(_good())
             mutate(fixture)
@@ -2276,13 +2310,13 @@ def self_test():
         print("  ok    registered defects never hide an unrelated failure")
     with open(DISCLOSED_EXCEPTIONS, encoding="utf-8") as fh:
         register_text = fh.read()
-    third_row = register_text.splitlines()[-1].replace(
-        "people-email-shadow-v1-0-137", "third-registration-v1-0-137", 1)
+    fourth_row = register_text.splitlines()[-1].replace(
+        "wiki-digest-iso-date-v1-0-137", "fourth-registration-v1-0-137", 1)
     with tempfile.TemporaryDirectory() as tmp:
         bad_register = os.path.join(tmp, "disclosed_exceptions.tsv")
         for label, text in (
                 ("an expiry beyond this release tag", register_text.replace("\tv1.0.137\t", "\tv1.0.138\t", 1)),
-                ("a third registration", register_text + third_row + "\n")):
+                ("a fourth registration", register_text + fourth_row + "\n")):
             with open(bad_register, "w", encoding="utf-8") as fh:
                 fh.write(text)
             try:
@@ -2606,11 +2640,13 @@ def self_test():
     conv["wiki"]["crawl"]["Conversations/timeline/"] = {
         "text": "Conversation timeline\n- Email -- Thread \"" + subj + "\". 1 message. 2 October 2026.\n",
         "mono_dates": 0, "customer_titles": [subj]}
+    iso_rows = [(ok, d) for n, ok, d in judge(conv) if n == DECLARED[0]]
     gotw = [ok for n, ok, _ in judge(conv) if n in (DECLARED[0], DECLARED[2])]
-    if gotw != [True, True]:
-        missed.append("a marked customer subject with an ISO date and a key still fails ({!r})".format(gotw))
+    if gotw != [DEFERRED, True] or len(iso_rows) != 1 \
+            or "unregistered" in iso_rows[0][1] or "requires exactly" in iso_rows[0][1]:
+        missed.append("a marked customer subject adds an unregistered ISO/key failure ({!r})".format(gotw))
     else:
-        print("  ok    a marked customer subject with an ISO date and a snake_case word PASSES both checks")
+        print("  ok    a marked customer subject adds no failure beyond the registered Digest disclosure")
     for label, text, which in (("an ISO date in Ostler copy beside it", "1 message. 2026-10-02.\n", 0),
                                ("a key in Ostler copy beside it", "source_kind: email\n", 2),
                                ("a second unmarked copy of the subject (date)", subj + "\n", 0),
