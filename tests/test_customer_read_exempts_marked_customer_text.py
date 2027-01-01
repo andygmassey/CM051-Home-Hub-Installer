@@ -170,6 +170,24 @@ def wiki_readiness_control(pw_page):
         thread.join(timeout=3)
 
 
+def status_readiness_control(pw_page):
+    pw_page.set_content('<header>Status unavailable</header><script>setTimeout(() => { document.querySelector("header").innerText = "Hub ready"; }, 150)</script>')
+    if 'Status unavailable' not in pw_page.locator('header').inner_text():
+        raise AssertionError('the fail-before fixture did not begin unavailable')
+    print('  ok    control: an immediate assertion read would see Status unavailable')
+    if not cr.wait_for_status_ready(pw_page, timeout_ms=1000):
+        raise AssertionError('status readiness did not observe the ready transition')
+    if pw_page.locator('header').inner_text() != 'Hub ready':
+        raise AssertionError('the ready header was not read after the wait')
+    print('  ok    status readiness waits for the transient unavailable state to clear')
+    pw_page.set_content('<header>Status unavailable</header>')
+    if cr.wait_for_status_ready(pw_page, timeout_ms=50):
+        raise AssertionError('persistent unavailable was reported ready')
+    if 'Status unavailable' not in pw_page.locator('header').inner_text():
+        raise AssertionError('persistent unavailable was hidden after the bounded wait')
+    print('  ok    negative control: persistent unavailable remains visible after the bounded wait')
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -194,6 +212,7 @@ def main():
             browser = p.chromium.launch()
             pw_page = browser.new_page()
             wiki_readiness_control(pw_page)
+            status_readiness_control(pw_page)
             for label, html, want, *hub in CASES + [(l, h, w, True) for l, h, w in HUB_CASES]:
                 got = hub_verdict(pw_page, html) if hub else verdict(pw_page, html)
                 if got is want:

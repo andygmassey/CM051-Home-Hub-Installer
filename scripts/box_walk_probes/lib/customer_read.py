@@ -1595,6 +1595,18 @@ def click_target(page, selector, out_dir, label, console_errors=None, timeout_ms
         raise RuntimeError("\n".join(parts)) from None
 
 
+def wait_for_status_ready(page, timeout_ms=30000):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+    try:
+        page.wait_for_function("""() => {
+            const h = document.querySelector('header');
+            return h && !/Status unavailable/i.test(h.innerText || '');
+        }""", timeout=timeout_ms)
+        return True
+    except PlaywrightTimeoutError:
+        return False
+
+
 def wait_for_wiki_article(frame, timeout_ms=60000):
     frame.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
     frame.wait_for_selector("article", state="attached", timeout=timeout_ms)
@@ -1782,7 +1794,10 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
                 else:
                     dismiss_welcome_modal(wpage)
                 wpage.wait_for_timeout(6000)
-                f["screens"].setdefault(name, {})["header_browser"] = wpage.evaluate(
+                status_ready = wait_for_status_ready(wpage)
+                screen = f["screens"].setdefault(name, {})
+                screen["status_ready_after_wait"] = status_ready
+                screen["header_browser"] = wpage.evaluate(
                     "() => { const h = document.querySelector('header'); return h ? h.innerText : null }")
             except Exception as exc:
                 f["wiki"].setdefault("errors", []).append("browser header {}: {}".format(name, str(exc)[:120]))

@@ -386,7 +386,7 @@ try:
             vo += 1; countable_uris.add(u)
         elif stub: so += 1
         else: ho += 1
-    vq = hq = tq = 0; nxt = None; qd_uris = set(); with_uri = 0
+    vq = hq = tq = 0; nxt = None; qd_uris = set(); visible_qd_uris = set(); with_uri = 0
     while True:
         body = {"limit": 1000, "with_payload": ["display_name", "given_name", "family_name", "emails", "phones", "icloud_uid", "person_uri"], "with_vector": False}
         if nxt is not None:
@@ -397,12 +397,15 @@ try:
         for pt in r["points"]:
             pl = pt.get("payload") or {}
             tq += 1
-            if pl.get("person_uri"):
-                qd_uris.add(pl["person_uri"]); with_uri += 1
+            uri = pl.get("person_uri") or ""
+            if uri:
+                qd_uris.add(uri); with_uri += 1
             hidden, _ = judge(pl.get("display_name"), pl.get("given_name"), pl.get("family_name"),
                               pl.get("phones") or [], pl.get("emails") or [], (pl.get("icloud_uid") or "").strip())
             if hidden: hq += 1
-            else: vq += 1
+            else:
+                vq += 1
+                if uri: visible_qd_uris.add(uri)
         nxt = r.get("next_page_offset")
         if nxt is None:
             break
@@ -415,6 +418,8 @@ try:
         aw = "-"
     else:
         aw = str(len(countable_uris - qd_uris))
+    graph_only = sorted(countable_uris - visible_qd_uris)
+    qdrant_only = sorted(visible_qd_uris - countable_uris)
     # The people_index writer own completion marker, and the box clock it is
     # compared with (the marker is stamped on the box, so skew is impossible).
     ist, iep = "-", "-"
@@ -430,7 +435,10 @@ try:
     except Exception:
         pass
     import time as _t2
-    print("OK %d %d %d %d %d %d %d %d %s %s %s %d" % (vo, so, ho, len(nodes) - merged_nodes, vq, hq, tq, merged_nodes, aw, ist, iep, int(_t2.time())))
+    now = int(_t2.time())
+    print("OK %d %d %d %d %d %d %d %d %s %s %s %d" % (vo, so, ho, len(nodes) - merged_nodes, vq, hq, tq, merged_nodes, aw, ist, iep, now))
+    if vo != vq or graph_only or qdrant_only:
+        print("DIFFS " + json.dumps({"recorded_at_epoch": now, "graph_visible": vo, "qdrant_visible": vq, "graph_to_qdrant_uris": graph_only, "qdrant_to_graph_uris": qdrant_only, "qdrant_points_without_person_uri": tq - with_uri}, sort_keys=True))
 except urllib.error.HTTPError as exc:
     print("CANNOTRUN HTTP %d from %s" % (exc.code, exc.geturl() if hasattr(exc, "geturl") else "a store"))
 except Exception as exc:
@@ -444,22 +452,39 @@ ${VISIBLE_PY}
 PYVISIBLE"
 }
 
+_record_visible_diffs() {
+    local vis="$1" dest="$2" payload
+    case "$vis" in
+        *$'\nDIFFS '*) payload="${vis#*$'\nDIFFS '}" ;;
+        *) return 1 ;;
+    esac
+    mkdir -p "${dest%/*}" || return 2
+    printf '%s\n' "$payload" >> "$dest" || return 2
+    chmod 600 "$dest" || return 2
+    return 0
+}
+
 # Read the graded population once and retain every field for the caller. The
 # awaiting count is evidence about a later mismatch, not a prerequisite for an
 # already agreeing count. This function runs in the caller's shell on purpose.
 _read_visible_census() {
-    local vis
+    local vis summary diff_dest
     vis="$(read_visible)"
-    case "$vis" in
+    summary="${vis%%$'\n'*}"
+    case "$summary" in
         OK\ *) : ;;
-        NORULES\ *) probe_cannot_run "${vis#NORULES } -- the customer-visible counts cannot be taken without the shipped predicate, and the raw counts are not the same population (stubs), so nothing is compared" ;;
-        *) probe_cannot_run "the customer-visible count read did not complete: ${vis:-<empty answer>}" ;;
+        NORULES\ *) probe_cannot_run "${summary#NORULES } -- the customer-visible counts cannot be taken without the shipped predicate, and the raw counts are not the same population (stubs), so nothing is compared" ;;
+        *) probe_cannot_run "the customer-visible count read did not complete: ${summary:-<empty answer>}" ;;
     esac
-    set -- ${vis#OK }
+    set -- ${summary#OK }
     _vo="$1"; _so="$2"; _ho="$3"; _no="$4"; _vq="$5"; _hq="$6"; _tq="$7"; _mo="${8:-0}"
     _aw="${9:-}"
     probe_note "customer-visible (people_rules.is_countable_person, imported; named and not merged away): oxigraph ${_vo} of ${_no} unmerged nodes (${_mo} merged-away Person nodes excluded), qdrant ${_vq} of ${_tq} points; stubs=${_so} (unnamed join anchors, allowed), hidden by the predicate: oxigraph ${_ho}, qdrant ${_hq}"
     [ "$_vq" = "$doc" ] || probe_note "  note: the probe's own Qdrant count (${_vq}) differs from the doctor api count (${doc})"
+    diff_dest="$(walk_screens_dir)/people-count/visible-diffs.jsonl"
+    if _record_visible_diffs "$vis" "$diff_dest"; then
+        probe_note "mismatch URI evidence retained at ${diff_dest}"
+    fi
 }
 
 # adjudicate <a> <b> <tolerance_pct> -> "AGREE|DISAGREE|INSUFFICIENT <detail>"
@@ -747,6 +772,7 @@ _await_embed_drain() {
             t0=""; prev_aw=""; waited=0
         else
             vis="$(read_visible)"
+            vis="${vis%%$'\n'*}"
             case "$vis" in
                 OK\ *) : ;;
                 *) _DRAIN_RESULT="UNREADABLE the customer-visible read did not complete: ${vis:-<empty answer>}"; return ;;
@@ -1146,7 +1172,23 @@ self_test() {
     _bd="$(note_breakdown "8000 600 13" 8905 8247)"
     case "$_bd" in *"categories sum to 8613, not 8905"*) ;; *) probe_pass "BREAKDOWN CONTROL: a split that does not sum to the total was not flagged: ${_bd}" ;; esac
 
-    probe_fail "negative control behaved correctly on all 8 pairs and all 8 converge-marker mtime combinations (exactly 2 of 8 are the in-flight window, including a STALE .done that an existence test cannot see) (real spread caught, drift allowed, double-zero and single-surface both refused, the cap catches 25 orphans a percentage hides, 1 vs 0 says its allowance is 0 and why, the v1.0.74 pair carries the cap-provenance sentence, and a gap the old rule also failed does not)"
+    local _diff_work _diff_vis
+    _diff_work="$(mktemp -d "${TMPDIR:-/tmp}/people-count-diffs.XXXXXX")" || probe_pass "DIFF EVIDENCE CONTROL: mktemp failed"
+    _diff_vis="$(printf 'OK 2 0 0 2 1 0 1 0 1 ok 100 200\nDIFFS {"recorded_at_epoch":200,"graph_visible":2,"qdrant_visible":1,"graph_to_qdrant_uris":["graph:one"],"qdrant_to_graph_uris":["qdrant:one"],"qdrant_points_without_person_uri":0}')"
+    _record_visible_diffs "$_diff_vis" "$_diff_work/visible-diffs.jsonl" || probe_pass "DIFF EVIDENCE CONTROL: mismatch payload was not retained"
+    python3 - "$_diff_work/visible-diffs.jsonl" <<'PY' || probe_pass "DIFF EVIDENCE CONTROL: retained JSON does not name both URI directions"
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+assert len(rows) == 1
+assert rows[0]["graph_to_qdrant_uris"] == ["graph:one"]
+assert rows[0]["qdrant_to_graph_uris"] == ["qdrant:one"]
+PY
+    _record_visible_diffs "$_diff_vis" "$_diff_work/visible-diffs.jsonl" || probe_pass "DIFF EVIDENCE CONTROL: second mismatch was not retained"
+    [ "$(wc -l < "$_diff_work/visible-diffs.jsonl" | tr -d ' ')" -eq 2 ] || probe_pass "DIFF EVIDENCE CONTROL: mismatch snapshots overwrote rather than appended"
+    _record_visible_diffs 'OK 1 0 0 1 1 0 1 0 0 ok 100 200' "$_diff_work/visible-diffs.jsonl" && probe_pass "DIFF EVIDENCE CONTROL: agreement manufactured a mismatch record"
+    rm -rf "$_diff_work"
+
+    probe_fail "negative control behaved correctly on all 8 pairs and all 8 converge-marker mtime combinations (exactly 2 of 8 are the in-flight window, including a STALE .done that an existence test cannot see) (real spread caught, drift allowed, double-zero and single-surface both refused, the cap catches 25 orphans a percentage hides, 1 vs 0 says its allowance is 0 and why, the v1.0.74 pair carries the cap-provenance sentence, and a gap the old rule also failed does not; both mismatch URI directions append as JSONL and agreement writes none)"
 }
 
 probe_main "$@"
