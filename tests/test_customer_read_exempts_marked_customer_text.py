@@ -116,6 +116,60 @@ def hub_verdict(pw_page, html):
     return got[0] if len(got) == 1 else ("rows", got)
 
 
+def wiki_readiness_control(pw_page):
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == '/slow':
+                time.sleep(2)
+                body = b''
+            elif self.path == '/no-article':
+                body = b'<html><body>No article is present.</body></html>'
+            else:
+                body = b'<html><body><article>Ready before the slow resource.</article><img src="/slow"></body></html>'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html' if self.path != '/slow' else 'image/gif')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = 'http://127.0.0.1:%s' % server.server_port
+    try:
+        pw_page.goto(base + '/', wait_until='domcontentloaded', timeout=5000)
+        try:
+            pw_page.wait_for_load_state('load', timeout=500)
+        except PlaywrightTimeoutError:
+            print('  ok    control: the article is ready while the full load event is still pending')
+        else:
+            raise AssertionError('the full-load control did not distinguish the readiness states')
+        cr.wait_for_wiki_article(pw_page, timeout_ms=500)
+        print('  ok    DOM readiness plus an attached article permits the customer read')
+        pw_page.goto(base + '/no-article', wait_until='domcontentloaded', timeout=5000)
+        try:
+            cr.wait_for_wiki_article(pw_page, timeout_ms=500)
+        except PlaywrightTimeoutError:
+            print('  ok    negative control: DOM readiness without an article remains unmeasured')
+        else:
+            raise AssertionError('a page without an article was accepted')
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -139,6 +193,7 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch()
             pw_page = browser.new_page()
+            wiki_readiness_control(pw_page)
             for label, html, want, *hub in CASES + [(l, h, w, True) for l, h, w in HUB_CASES]:
                 got = hub_verdict(pw_page, html) if hub else verdict(pw_page, html)
                 if got is want:

@@ -1595,6 +1595,11 @@ def click_target(page, selector, out_dir, label, console_errors=None, timeout_ms
         raise RuntimeError("\n".join(parts)) from None
 
 
+def wait_for_wiki_article(frame, timeout_ms=60000):
+    frame.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
+    frame.wait_for_selector("article", state="attached", timeout=timeout_ms)
+
+
 def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_handles=None, seed_ts=None, seed_problem=None):
     import urllib.request
     from playwright.sync_api import sync_playwright
@@ -1810,12 +1815,13 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
         if fr is None:
             f["wiki"]["error"] = "no wiki frame inside the app within {}s".format(wiki_wait_s)
         if fr is not None:
-            fr.wait_for_load_state("load", timeout=60000)
+            wait_for_wiki_article(fr)
             wbase = re.match(r"(.*/wiki/s/[^/]+/)", fr.url)
             wbase = wbase.group(1) if wbase else fr.url.split("?")[0]
             for name, rel in WIKI_SECTIONS.items():
                 try:
-                    fr.goto(wbase + rel, wait_until="load", timeout=60000)
+                    fr.goto(wbase + rel, wait_until="domcontentloaded", timeout=60000)
+                    wait_for_wiki_article(fr)
                     fr.page.wait_for_timeout(2000)
                     pg = {"text": fr.evaluate("() => { const a = document.querySelector('article') || document.body; return a.innerText }"),
                           "boxes": fr.evaluate(WIDTH_JS) or [],
