@@ -351,6 +351,7 @@ test_derived_preferences_disabled_walk.py	WIRED	.github/workflows/derived-prefer
 test_derived_prefs_probe_is_run_by_the_walk.sh	WIRED	.github/workflows/derived-preferences.yml
 test_derived_route_reads_what_the_engine_writes.py	WIRED	.github/workflows/derived-preferences.yml
 test_derived_still_learning_surface.py	WIRED	.github/workflows/derived-preferences.yml
+test_detached_mini_harness.sh	WIRED	.github/workflows/detached-mini-harness.yml
 test_diag_sink_per_run.sh	WIRED	.github/workflows/launchd-plist-paths.yml
 test_dietary_is_never_surfaced.py	WIRED	.github/workflows/derived-preferences.yml
 test_different_people_decision_blocks_remerge.py	WIRED	.github/workflows/exact-identifier-merge.yml
@@ -1178,6 +1179,7 @@ test_walk_driver_requires_a_completion_marker.sh	WIRED	.github/workflows/walk-re
 test_walk_driver_takes_owner_from_a_local_file.sh	WIRED	.github/workflows/walk-record-gate.yml
 test_walk_driver_takes_ports_from_the_declared_field.sh	WIRED	.github/workflows/walk-record-gate.yml
 test_walk_harness_faults_are_cannot_run.sh	WIRED	.github/workflows/walk-harness-faults.yml
+test_walk_host_preflight.sh	WIRED	.github/workflows/detached-mini-harness.yml
 test_walk_lang_answers_cover_computed_prompts.py	WIRED	.github/workflows/walk-record-gate.yml
 test_walk_net_sampler.sh	WIRED	.github/workflows/walk-record-gate.yml
 test_walk_owner_identity_only_on_a_declared_owner_target.sh	WIRED	.github/workflows/walk-record-gate.yml

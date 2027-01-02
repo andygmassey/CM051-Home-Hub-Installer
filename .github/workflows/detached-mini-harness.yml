@@ -1,0 +1,38 @@
+name: detached-mini-harness
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/detached_mini_driver.sh'
+      - 'scripts/detached_mini_remote.sh'
+      - 'scripts/walk_host_preflight.sh'
+      - 'tests/test_detached_mini_harness.sh'
+      - 'tests/test_walk_host_preflight.sh'
+      - '.github/workflows/detached-mini-harness.yml'
+  pull_request:
+    paths:
+      - 'scripts/detached_mini_driver.sh'
+      - 'scripts/detached_mini_remote.sh'
+      - 'scripts/walk_host_preflight.sh'
+      - 'tests/test_detached_mini_harness.sh'
+      - 'tests/test_walk_host_preflight.sh'
+      - '.github/workflows/detached-mini-harness.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  detached-mini-harness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: bash -n scripts/detached_mini_{driver,remote}.sh scripts/walk_host_preflight.sh
+      - name: Detached evidence survives transport loss and red remains red
+        run: bash tests/test_detached_mini_harness.sh
+      - name: Console, auto-lock and keychain preflight fails closed
+        if: always()
+        run: bash tests/test_walk_host_preflight.sh
