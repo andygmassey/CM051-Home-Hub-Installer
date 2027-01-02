@@ -11,9 +11,9 @@ ROOT=${OSTLER_DETACHED_ROOT:-$HOME/walkdriver}
 REPO=${OSTLER_DETACHED_REPO:-$ROOT/checkouts/CM051-detached}
 DRIVER=$ROOT/driver
 EVIDENCE=$ROOT/detached-evidence/$LABEL
-HOST=${OSTLER_DETACHED_LOOPBACK_HOST:?loopback host required}
-WALK_USER=${OSTLER_DETACHED_WALK_USER:?walk user required}
-COLD_MIN_FREE=${OSTLER_COLD_RESET_MIN_FREE_KB:?cold reset minimum required}
+HOST=${OSTLER_DETACHED_LOOPBACK_HOST:-}
+WALK_USER=${OSTLER_DETACHED_WALK_USER:-}
+COLD_MIN_FREE=${OSTLER_COLD_RESET_MIN_FREE_KB:-}
 POWER_WATCH=$ROOT/mailbox/mini_power_watch.sh
 export OSTLER_DRIVER_VENV=$ROOT/studio-driver-venv
 export PLAYWRIGHT_BROWSERS_PATH=$ROOT/playwright-browsers
@@ -36,6 +36,7 @@ trap 'exit 143' TERM INT
 for path in "$EVIDENCE/runner.rc" "$EVIDENCE/finished" "$EVIDENCE/install.log" "$EVIDENCE/probes.log" "$EVIDENCE/walk.log"; do
     [ ! -e "$path" ] || exit 90
 done
+[ -n "$HOST" ] && [ -n "$WALK_USER" ] && [ -n "$COLD_MIN_FREE" ] || exit 92
 [ "$(shasum -a 256 "$DMG" | awk '{print $1}')" = "$DMG_SHA" ] || exit 91
 [ "$(git -C "$REPO" rev-parse HEAD)" = "$HEAD" ] || exit 91
 [ -z "$(git -C "$REPO" status --porcelain)" ] || exit 91

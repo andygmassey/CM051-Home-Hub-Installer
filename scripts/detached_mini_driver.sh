@@ -20,7 +20,7 @@ sync_evidence() {
 launch_remote() {
     local label=$1 mode=$2 run_id=$3 dmg_sha=$4 head=$5
     local remote_dmg="$ROOT/detached-input/$label.dmg"
-    remote "export OSTLER_DETACHED_LOOPBACK_HOST='$loopback_host' OSTLER_DETACHED_WALK_USER='$walk_user' OSTLER_COLD_RESET_MIN_FREE_KB='$cold_min_free'; EVIDENCE=\"\$ROOT/detached-evidence/$label\"; mkdir -p \"\$EVIDENCE\"; if [ -e \"\$EVIDENCE/launch.lock\" ]; then exit 0; fi; : > \"\$EVIDENCE/launch.lock\"; nohup bash \"\$ROOT/mailbox/detached_mini_remote.sh\" '$mode' '$label' '$run_id' '$remote_dmg' '$dmg_sha' '$head' > \"\$EVIDENCE/console.log\" 2>&1 < /dev/null & echo \$! > \"\$EVIDENCE/pid\""
+    remote "ROOT='$ROOT'; export OSTLER_DETACHED_ROOT='$ROOT'; export OSTLER_DETACHED_LOOPBACK_HOST='$loopback_host' OSTLER_DETACHED_WALK_USER='$walk_user' OSTLER_COLD_RESET_MIN_FREE_KB='$cold_min_free'; EVIDENCE=\"\$ROOT/detached-evidence/$label\"; mkdir -p \"\$EVIDENCE\"; if [ -e \"\$EVIDENCE/launch.lock\" ]; then exit 0; fi; : > \"\$EVIDENCE/launch.lock\"; nohup bash \"\$ROOT/mailbox/detached_mini_remote.sh\" '$mode' '$label' '$run_id' '$remote_dmg' '$dmg_sha' '$head' > \"\$EVIDENCE/console.log\" 2>&1 < /dev/null & echo \$! > \"\$EVIDENCE/pid\""
 }
 
 await_remote() {
@@ -34,6 +34,15 @@ await_remote() {
         fi
         sleep 15
     done
+}
+
+bundle_repo() {
+    local repo=$1 head=$2 destination=$3 bundled
+    [ "$(git -C "$repo" rev-parse HEAD)" = "$head" ] || return 91
+    git -C "$repo" bundle create "$destination" HEAD || return 1
+    git bundle verify "$destination" >/dev/null || return 1
+    bundled=$(git bundle list-heads "$destination" | awk '$2 == "HEAD" {print $1; exit}')
+    [ "$bundled" = "$head" ]
 }
 
 main() {
@@ -73,7 +82,7 @@ main() {
     mkdir -p "$destination" || exit 94
     work=$(mktemp -d "${TMPDIR:-/tmp}/ostler-detached.XXXXXX") || exit 94
     trap 'rm -rf "$work"' EXIT
-    git -C "$repo" bundle create "$work/repo.bundle" "$head" || exit 94
+    bundle_repo "$repo" "$head" "$work/repo.bundle" || exit 94
     remote "mkdir -p '$ROOT/detached-input' '$ROOT/mailbox' '$ROOT/checkouts' '$ROOT/logs' '$python_dist' '$HOME/.local/bin'" || exit 94
     "$RSYNC_BIN" -az --partial -e "$SSH_BIN $SSH_OPTIONS" "$work/repo.bundle" "$HOST:$ROOT/detached-input/$label.repo.bundle" || exit 94
     "$RSYNC_BIN" -az --partial -e "$SSH_BIN $SSH_OPTIONS" "$dmg" "$HOST:$ROOT/detached-input/$label.dmg" || exit 94

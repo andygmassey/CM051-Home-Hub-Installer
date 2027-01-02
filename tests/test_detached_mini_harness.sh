@@ -57,5 +57,66 @@ else
     printf 'FAIL completion trap or idempotent launch contract\n'
     fail=$((fail + 1))
 fi
+
+mkdir -p "$WORK/source"
+git -C "$WORK/source" init -q
+git -C "$WORK/source" config user.email synthetic@example.com
+git -C "$WORK/source" config user.name Synthetic
+printf 'synthetic\n' > "$WORK/source/file"
+git -C "$WORK/source" add file
+git -C "$WORK/source" commit -qm initial
+source_head=$(git -C "$WORK/source" rev-parse HEAD)
+if bundle_repo "$WORK/source" "$source_head" "$WORK/source.bundle" \
+   && git clone -q "$WORK/source.bundle" "$WORK/cloned" \
+   && [ "$(git -C "$WORK/cloned" rev-parse HEAD)" = "$source_head" ]; then
+    printf 'PASS real bundle clone resolves the exact source head\n'
+    pass=$((pass + 1))
+else
+    printf 'FAIL real bundle/clone exact-head control\n'
+    fail=$((fail + 1))
+fi
+
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakebin/nohup" <<'EOF'
+#!/bin/bash
+printf 'root=%s args=%s\n' "$OSTLER_DETACHED_ROOT" "$*" > "$LAUNCH_CAPTURE"
+EOF
+chmod +x "$WORK/fakebin/nohup"
+ROOT="$WORK/remote-root"
+loopback_host=loopback.invalid
+walk_user=operator
+cold_min_free=1000
+export LAUNCH_CAPTURE="$WORK/launch.capture"
+remote() { PATH="$WORK/fakebin:$PATH" /bin/bash -c "$1"; }
+launch_remote synthetic-launch rehearsal 123456 synthetic-sha "$source_head"
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -f "$WORK/launch.capture" ] && break
+    /bin/sleep 0.05
+done
+if [ -f "$ROOT/detached-evidence/synthetic-launch/pid" ] \
+   && grep -q "root=$ROOT" "$WORK/launch.capture" \
+   && grep -q "$ROOT/mailbox/detached_mini_remote.sh" "$WORK/launch.capture" \
+   && ! grep -q '/detached-evidence' "$WORK/launch.capture"; then
+    printf 'PASS fake-SSH launch resolves the staged root and remote script path\n'
+    pass=$((pass + 1))
+else
+    printf 'FAIL fake-SSH launch path control\n'
+    fail=$((fail + 1))
+fi
+
+set +e
+env OSTLER_DETACHED_ROOT="$WORK/early-root" OSTLER_DETACHED_REPO="$WORK/early-root/repo" \
+    OSTLER_DETACHED_LOOPBACK_HOST= OSTLER_DETACHED_WALK_USER= OSTLER_COLD_RESET_MIN_FREE_KB= \
+    bash "$REMOTE" rehearsal early-failure 123456 "$WORK/absent.dmg" synthetic-sha "$source_head" > "$WORK/early.out" 2>&1
+early_rc=$?
+set -e
+if [ "$early_rc" -ne 0 ] && [ -f "$WORK/early-root/detached-evidence/early-failure/finished" ] \
+   && grep -q "runner_rc=$early_rc" "$WORK/early-root/detached-evidence/early-failure/runner.rc"; then
+    printf 'PASS early validation failure still writes finished and matching runner.rc\n'
+    pass=$((pass + 1))
+else
+    printf 'FAIL early-failure evidence rc=%s output=%s\n' "$early_rc" "$(cat "$WORK/early.out")"
+    fail=$((fail + 1))
+fi
 printf '%s passed, %s failed\n' "$pass" "$fail"
-[ "$fail" -eq 0 ] && [ "$pass" -eq 4 ]
+[ "$fail" -eq 0 ] && [ "$pass" -eq 7 ]
