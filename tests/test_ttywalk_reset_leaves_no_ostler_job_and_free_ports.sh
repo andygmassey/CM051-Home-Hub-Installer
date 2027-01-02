@@ -25,6 +25,9 @@
 #   WALK:    the v1.0.117 box. Uninstaller present, assistant + supervisor +
 #            another Ostler job loaded, colima up. Must: run the uninstaller,
 #            leave no Ostler job loaded, find the ports free, continue (rc 0).
+#   POWER:   the uninstaller restores sleep=1 displaysleep=10. The harness holds
+#            the watcher interlock through re-assertion and verification of 0/0;
+#            a failed command or persistent drift refuses before staging.
 #   STUCK:   a listener that survives everything. Must exit non-zero via die,
 #            loudly, before staging.
 #   LEAKY DELETE: colima leaves ~/.colima/_lima/_disks/colima behind (what a
@@ -123,6 +126,24 @@ EOF
     printf '#!/bin/bash\nexec "%s/stub/held"\n' "$b" > "$b/stub/nc"
     printf '#!/bin/bash\nexit 0\n' > "$b/stub/sleep"
     printf '#!/bin/bash\nexit 1\n' > "$b/stub/pgrep"
+    cat > "$b/stub/pmset" <<EOF
+#!/bin/bash
+echo "pmset \$*" >> "$b/pmset.calls"
+if [ "\${1:-}" = -g ]; then
+    printf ' AC Power:\n'
+    while read -r key value; do printf '%s %s\n' "\$key" "\$value"; done < "$b/power"
+    exit 0
+fi
+[ -e "$b/power_set_refuse" ] && [ "\${3:-}" = 0 ] && exit 1
+[ -e "$b/power_set_noop" ] && [ "\${3:-}" = 0 ] && exit 0
+printf 'sleep %s\ndisplaysleep %s\n' "\$3" "\$5" > "$b/power"
+EOF
+    cat > "$b/stub/sudo" <<EOF
+#!/bin/bash
+[ "\${1:-}" = -n ] && shift
+exec "\$@"
+EOF
+    printf 'sleep 0\ndisplaysleep 0\n' > "$b/power"
     # ps: "-o command= -p PID" -> the self line; "-axo pid=,command=" -> procs file
     cat > "$b/stub/ps" <<EOF
 #!/bin/bash
@@ -182,6 +203,13 @@ box_walk() {  # the v1.0.117 box
 #!/bin/bash
 echo "FAKE_UNINSTALLER_RAN assume_yes=\${OSTLER_UNINSTALL_ASSUME_YES:-}"
 launchctl bootout "gui/\$(id -u)/com.creativemachines.ostler.wiki-recompile-catchup" || true
+if mkdir "\$HOME/.ostler-walk-power-transition.lock" 2>/dev/null; then
+    echo WATCHER_LOCK_NOT_HELD
+    rmdir "\$HOME/.ostler-walk-power-transition.lock"
+else
+    echo WATCHER_LOCK_HELD
+fi
+pmset -a sleep 1 displaysleep 10
 exit \$(cat "$b/uninstall_rc" 2>/dev/null || echo 0)
 EOF
     chmod +x "$b/fakehome/.ostler/bin/ostler-uninstall"
@@ -213,6 +241,17 @@ for sh in "${SHELLS[@]}"; do
     grep -q 'FAKE_UNINSTALLER_RAN assume_yes=1' "$b/out" \
         && ok "[$tag] WALK: the shipped ~/.ostler/bin/ostler-uninstall ran, with consent set" \
         || bad "[$tag] WALK: the shipped uninstaller did not run"
+    if [ "$(sed -n '1p' "$b/pmset.calls")" = 'pmset -a sleep 1 displaysleep 10' ] \
+       && [ "$(sed -n '2p' "$b/pmset.calls")" = 'pmset -a sleep 0 displaysleep 0' ] \
+       && [ "$(cat "$b/power")" = "$(printf 'sleep 0\ndisplaysleep 0')" ] \
+       && grep -q 'WATCHER_LOCK_HELD' "$b/out" \
+       && ! grep -q 'WATCHER_LOCK_NOT_HELD' "$b/out" \
+       && [ ! -e "$b/fakehome/.ostler-walk-power-transition.lock" ] \
+       && grep -q 'walk power re-asserted after shipped uninstaller: sleep=0 displaysleep=0' "$b/out"; then
+        ok "[$tag] POWER: the watcher interlock covers uninstaller drift through verified re-assertion, then releases"
+    else
+        bad "[$tag] POWER: re-assertion missing or unverified: $(cat "$b/pmset.calls" 2>/dev/null | tr '\n' ';')"
+    fi
     if [ ! -s "$b/loaded" ]; then
         ok "[$tag] WALK: no Ostler launchd job is left loaded"
     else
@@ -288,6 +327,10 @@ for sh in "${SHELLS[@]}"; do
     refused "$b" "/APPLICATIONS/OSTLER STILL PRESENT" "app-present"
     b="$WORK/urc.$tag"; box_walk "$b"; echo 1 > "$b/uninstall_rc"
     refused "$b" "UNINSTALLER RC 1" "uninstaller-rc-1"
+    b="$WORK/powerrefuse.$tag"; box_walk "$b"; : > "$b/power_set_refuse"
+    refused "$b" "POWER RE-ASSERTION COMMAND FAILS" "power-reassert-failed"
+    b="$WORK/powernoop.$tag"; box_walk "$b"; : > "$b/power_set_noop"
+    refused "$b" "POWER RE-ASSERTION DOES NOT TAKE EFFECT" "power-not-restored"
     b="$WORK/licblock.$tag"; box_walk "$b"; eat_licence "$b" block
     refused "$b" "LICENCE CANNOT BE RESTORED" "licence-lost"
 
@@ -336,6 +379,11 @@ for sh in "${SHELLS[@]}"; do
     [ -s "$b/fakehome/.ostler/license/license.json" ] \
         && ok "[$tag] NO UNINSTALLER: the licence survives the reset" \
         || bad "[$tag] NO UNINSTALLER: the reset destroyed the licence"
+    if [ ! -s "$b/pmset.calls" ] || ! grep -q 'pmset -a' "$b/pmset.calls"; then
+        ok "[$tag] NO UNINSTALLER: power is not changed outside the known shipped-uninstaller transition"
+    else
+        bad "[$tag] NO UNINSTALLER: unexpected pmset mutation: $(cat "$b/pmset.calls")"
+    fi
 
     # ── CONTROL ───────────────────────────────────────────────────────────
     b="$WORK/clean.$tag"; mkstubs "$b"; : > "$b/loaded"

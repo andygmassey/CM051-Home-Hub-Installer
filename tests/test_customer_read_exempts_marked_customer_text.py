@@ -78,8 +78,8 @@ SUBJ = "fix(ci): require_pairing on 2026-10-02"
 CONV = ('<li><strong>Email</strong> -- Thread "' + (M % SUBJ) + '". 1 message. %s</li>')
 # (label, html, DECLARED index, expected verdict)
 W9_CASES = [
-    ("W9: a marked subject's ISO date PASSES the ISO check",
-     page(CONV % "2 October 2026."), 0, True),
+    ("W9: a marked subject adds no failure beyond the registered Digest DEFERRED",
+     page(CONV % "2 October 2026."), 0, cr.DEFERRED),
     ("W9: a marked subject's snake_case word PASSES the internal-values check",
      page(CONV % "2 October 2026."), 2, True),
     ("W9: Ostler's own ISO date beside the marked subject still FAILS",
@@ -116,6 +116,78 @@ def hub_verdict(pw_page, html):
     return got[0] if len(got) == 1 else ("rows", got)
 
 
+def wiki_readiness_control(pw_page):
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == '/slow':
+                time.sleep(2)
+                body = b''
+            elif self.path == '/no-article':
+                body = b'<html><body>No article is present.</body></html>'
+            else:
+                body = b'<html><body><article>Ready before the slow resource.</article><img src="/slow"></body></html>'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html' if self.path != '/slow' else 'image/gif')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = 'http://127.0.0.1:%s' % server.server_port
+    try:
+        pw_page.goto(base + '/', wait_until='domcontentloaded', timeout=5000)
+        try:
+            pw_page.wait_for_load_state('load', timeout=500)
+        except PlaywrightTimeoutError:
+            print('  ok    control: the article is ready while the full load event is still pending')
+        else:
+            raise AssertionError('the full-load control did not distinguish the readiness states')
+        cr.wait_for_wiki_article(pw_page, timeout_ms=500)
+        print('  ok    DOM readiness plus an attached article permits the customer read')
+        pw_page.goto(base + '/no-article', wait_until='domcontentloaded', timeout=5000)
+        try:
+            cr.wait_for_wiki_article(pw_page, timeout_ms=500)
+        except PlaywrightTimeoutError:
+            print('  ok    negative control: DOM readiness without an article remains unmeasured')
+        else:
+            raise AssertionError('a page without an article was accepted')
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def status_readiness_control(pw_page):
+    pw_page.set_content('<header>Status unavailable</header><script>setTimeout(() => { document.querySelector("header").innerText = "Hub ready"; }, 150)</script>')
+    if 'Status unavailable' not in pw_page.locator('header').inner_text():
+        raise AssertionError('the fail-before fixture did not begin unavailable')
+    print('  ok    control: an immediate assertion read would see Status unavailable')
+    if not cr.wait_for_status_ready(pw_page, timeout_ms=1000):
+        raise AssertionError('status readiness did not observe the ready transition')
+    if pw_page.locator('header').inner_text() != 'Hub ready':
+        raise AssertionError('the ready header was not read after the wait')
+    print('  ok    status readiness waits for the transient unavailable state to clear')
+    pw_page.set_content('<header>Status unavailable</header>')
+    if cr.wait_for_status_ready(pw_page, timeout_ms=50):
+        raise AssertionError('persistent unavailable was reported ready')
+    if 'Status unavailable' not in pw_page.locator('header').inner_text():
+        raise AssertionError('persistent unavailable was hidden after the bounded wait')
+    print('  ok    negative control: persistent unavailable remains visible after the bounded wait')
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -127,15 +199,20 @@ def main():
     if good != [True]:
         print("CANNOT-RUN: the good fixture does not pass the em dash assertion ({!r})".format(good))
         return 2
-    good02 = [ok for name, ok, _ in cr.judge(cr._good()) if name in (cr.DECLARED[0], cr.DECLARED[2])]
-    if good02 != [True, True]:
-        print("CANNOT-RUN: the good fixture does not pass the ISO and internal-value assertions ({!r})".format(good02))
+    good_rows = [(ok, detail) for name, ok, detail in cr.judge(cr._good())
+                 if name in (cr.DECLARED[0], cr.DECLARED[2])]
+    good02 = [ok for ok, _ in good_rows]
+    if good02 != [cr.DEFERRED, True] or "unregistered" in good_rows[0][1] \
+            or "requires exactly" in good_rows[0][1]:
+        print("CANNOT-RUN: the good fixture does not carry only the registered Digest DEFERRED and a passing internal-value assertion ({!r})".format(good02))
         return 2
     fails = []
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
             pw_page = browser.new_page()
+            wiki_readiness_control(pw_page)
+            status_readiness_control(pw_page)
             for label, html, want, *hub in CASES + [(l, h, w, True) for l, h, w in HUB_CASES]:
                 got = hub_verdict(pw_page, html) if hub else verdict(pw_page, html)
                 if got is want:

@@ -967,7 +967,11 @@ def _persist_conversations(payloads: List[dict], *, source: str) -> dict:
 # Written 0600. Counts only in the result (``staging_kept``,
 # ``staging_l3_withheld``); never a name or a body.
 
-_STAGING_KEEP_STATUSES = frozenset({"no_pipeline", "partial", "error"})
+# WHITELIST success, not a blacklist of failures (Archie, #1171 follow-up):
+# the staging copy is removed ONLY on a persist status known to mean "the
+# hand-off finished". Any other value, including one a future change adds,
+# keeps the copy so a re-run still has it.
+_STAGING_REMOVE_STATUSES = frozenset({"ok", "no_graph"})
 
 
 def _payload_is_l3(payload: dict) -> bool:
@@ -998,7 +1002,7 @@ def _stage_then_persist(
     if stageable:
         _write_private_json(staged, stageable)
     persist = _persist_conversations(payloads, source=source)
-    keep = persist.get("persist_status") in _STAGING_KEEP_STATUSES and bool(stageable)
+    keep = persist.get("persist_status") not in _STAGING_REMOVE_STATUSES and bool(stageable)
     if not keep and staged.exists():
         staged.unlink()
     return {**persist, "staging_kept": keep, "staging_l3_withheld": withheld}

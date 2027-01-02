@@ -234,3 +234,19 @@ card UID, other handle types), except an identifier a differently-named person a
 fixed landline, by design (so a shared family line never excludes a relative). Test arms: a
 conversation on the second and third handle is blocked. NOT covered: a handle joined after flag
 time (live join resolution, CB135-MINORS-ONE-STORE).
+
+## 2026-12-05 (ORM-137, KArchie 22:11Z ruling): nine grafts recorded here, not in the patch
+
+Tree `cm048_pipeline` (verify=skip; the patch regenerates at the #121 re-pin per the stub above). Grafted from CM048 main into the vendored tree today, each probed absent first and verified after (py parse plus the vendored test suite, 71 pass):
+
+- ee9c4bbeec72 reply debt: a debt is owed by a person; raw sender is never the name (CB136, #161)
+- 1ce6ca5ab1be fix(summary): the conversation count could never be anything but zero (#79)
+- c865b03e8642 bundle todos: a todo the enrichment closed is not pushed to Reminders (#123)
+- ba321dba06fe todos: completed_at completion timestamps (#61); two hunks hand-applied; `_SCHEMA` now carries completed_at and `_migrate_completed_at` is called at open
+- fb2fdce40cf6 todos: completion read at word boundaries, negation and non-owner attribution guards (#92); the signature hunk hand-applied
+- d05b84fa040a ingest: participants join the People graph by any identifier; owner never a participant (#94)
+- 514514d5faa1 ingest: the conversation date written as urn:ostler:date (#133)
+- cc9f41cbcd41 processor: missing module is permanent, no backoff hang (#122)
+- 9dbee3dd5e4e reminders_push: assistant-suggested rows docstring
+
+A future sync must preserve all nine. `tests/test_cm048_reminder_push_thread_and_sender.py` was updated for the new schema (its manual ALTER is now conditional).

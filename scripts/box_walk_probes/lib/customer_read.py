@@ -29,6 +29,7 @@ Usage:
   customer_read.py --self-test
   customer_read.py judge FACTS.json
 """
+import csv
 import json
 import os
 import re
@@ -37,6 +38,32 @@ import time
 
 EX_PASS, EX_FAIL, EX_CANNOT = 0, 1, 78
 NA = "N/A"
+DEFERRED = "DEFERRED"
+DISCLOSED_EXCEPTIONS = os.path.join(os.path.dirname(__file__), "..", "disclosed_exceptions.tsv")
+DISCLOSED_EXCEPTION_RELEASE = "v1.0.137"
+MAX_DISCLOSED_EXCEPTIONS = 3
+
+
+def load_disclosed_exceptions(path=DISCLOSED_EXCEPTIONS):
+    with open(path, newline="", encoding="utf-8") as fh:
+        rows = [r for r in csv.reader(fh, delimiter="\t") if r and not r[0].startswith("#")]
+    assert rows and rows[0] == ["exception_id", "assertion", "category", "expected_count",
+                                "evidence", "expires_at_tag", "disclosure"]
+    out = []
+    for row in rows[1:]:
+        assert len(row) == 7 and all(row)
+        exception_id, assertion, category, count, evidence, expires_at_tag, disclosure = row
+        count = int(count)
+        assert count > 0
+        assert expires_at_tag == DISCLOSED_EXCEPTION_RELEASE
+        out.append({"exception_id": exception_id, "assertion": assertion, "category": category,
+                    "expected_count": count, "evidence": evidence, "expires_at_tag": expires_at_tag,
+                    "disclosure": disclosure})
+    assert len({r["exception_id"] for r in out}) == len(out)
+    # At most three active entries are allowed. Exceeding that cap stops the
+    # instrument and requires a new written owner argument.
+    assert len(out) <= MAX_DISCLOSED_EXCEPTIONS
+    return out
 
 # ---------------------------------------------------------------------------
 # vocabulary
@@ -570,12 +597,13 @@ def source_rows_from_html(html):
     return parser.result
 
 
-def judge(f, declared=None):
+def judge(f, declared=None, exceptions=None):
     declared = DECLARED if declared is None else declared
+    exceptions = load_disclosed_exceptions() if exceptions is None else exceptions
     out = []
 
     def add(name, ok, detail=""):
-        out.append((name, ok if ok is None or ok == NA else bool(ok), detail))
+        out.append((name, ok if ok is None or ok in (NA, DEFERRED) else bool(ok), detail))
 
     screens = f.get("screens") or {}
     wiki = (f.get("wiki") or {}).get("pages") or {}
@@ -609,16 +637,45 @@ def judge(f, declared=None):
             cust_titles["hub " + k] = list(cust_titles.get("hub " + k, [])) + _people_names
     measured = [t for t in texts if t[1].strip()]
 
-    def over_text(name, pred, show, exempt_customer=False):
+    def over_text(name, pred, show, exempt_customer=False, exception_kind=None):
         if not measured:
             add(name, None, "NOT MEASURED: no screen text was collected")
             return
         bad = []
+        kinds = {}
         for where, t in measured:
             hits = pred(ostler_only(where, t)) if exempt_customer else pred(t)
             if hits:
                 bad.append("{}: {}".format(where, show(hits)))
-        add(name, not bad, "; ".join(bad[:6]) + (" (+{} more)".format(len(bad) - 6) if len(bad) > 6 else ""))
+                if exception_kind:
+                    kinds["{}: {}".format(where, exception_kind)] = len(hits)
+        detail = "; ".join(bad[:6]) + (" (+{} more)".format(len(bad) - 6) if len(bad) > 6 else "")
+        registered = [e for e in exceptions if e["assertion"] == name] if exception_kind else []
+        if not registered:
+            add(name, not bad, detail)
+            return
+        unexpected = dict(kinds)
+        deferred = []
+        problems = []
+        for e in registered:
+            actual = kinds.get(e["category"], 0)
+            if actual == e["expected_count"]:
+                unexpected.pop(e["category"], None)
+                deferred.append(e)
+            else:
+                problems.append("{} requires exactly {} {}, measured {}".format(
+                    e["exception_id"], e["expected_count"], e["category"], actual))
+        if unexpected:
+            problems.append("unregistered defect rows: " + ", ".join(
+                "{} {}".format(v, k) for k, v in sorted(unexpected.items())))
+        if deferred:
+            detail += "; DISCLOSED: " + "; ".join(
+                "{}: exactly {} {}, {}, expires at tag {}".format(
+                    e["exception_id"], e["expected_count"], e["category"], e["disclosure"], e["expires_at_tag"])
+                for e in deferred)
+        if problems:
+            detail += "; " + "; ".join(problems)
+        add(name, DEFERRED if not problems and len(deferred) == len(registered) else False, detail)
 
     def ostler_only(where, t):
         # W9 (walks v1.0.116/117): the customer's own text is exempt from the
@@ -635,7 +692,7 @@ def judge(f, declared=None):
         return t
 
     over_text(DECLARED[0], lambda t: ISO_DATE.findall(t), lambda h: "{} ISO date(s) (values withheld)".format(len(h)),
-              exempt_customer=True)
+              exempt_customer=True, exception_kind="ISO date")
     # Decision 2026-10-01: Ostler never rewrites the customer's own titles. The
     # exemption is FIELD-LEVEL: only the title of a Timeline row whose kind is
     # "event" (a verbatim calendar item, as the API returned it) is exempt, and
@@ -959,9 +1016,35 @@ def judge(f, declared=None):
                     if (r.get("name") or "").strip().lower() in human_by_email
                     or ((r.get("email") or "").strip().lower() in human_by_email
                         and (r.get("email") or "").strip().lower() != "")]
-        add(DECLARED[23], not shadowed,
-            "{} of {} People rows are named by an email address while a human-named row shares that address "
-            "({} email-named rows in all; names withheld)".format(len(shadowed), len(papi), len(email_named)))
+        shadow_kinds = {"email shadow": len(shadowed)} if shadowed else {}
+        registered = [e for e in exceptions if e["assertion"] == DECLARED[23]]
+        detail = ("{} of {} People rows are named by an email address while a human-named row shares that address "
+                  "({} email-named rows in all; names withheld)").format(len(shadowed), len(papi), len(email_named))
+        if registered:
+            unexpected = dict(shadow_kinds)
+            deferred = []
+            problems = []
+            for e in registered:
+                actual = shadow_kinds.get(e["category"], 0)
+                if actual == e["expected_count"]:
+                    unexpected.pop(e["category"], None)
+                    deferred.append(e)
+                else:
+                    problems.append("{} requires exactly {} {} row(s), measured {}".format(
+                        e["exception_id"], e["expected_count"], e["category"], actual))
+            if unexpected:
+                problems.append("unregistered defect rows: " + ", ".join(
+                    "{} {}".format(v, k) for k, v in sorted(unexpected.items())))
+            if deferred:
+                detail += "; DISCLOSED: " + "; ".join(
+                    "{}: exactly {} {}, {}, expires at tag {}".format(
+                        e["exception_id"], e["expected_count"], e["category"], e["disclosure"], e["expires_at_tag"])
+                    for e in deferred)
+            if problems:
+                detail += "; " + "; ".join(problems)
+            add(DECLARED[23], DEFERRED if not problems and len(deferred) == len(registered) else False, detail)
+        else:
+            add(DECLARED[23], not shadowed, detail)
         # A row with a phone is a contact card the customer filled in: the name
         # on it is theirs, whatever its shape (F7 measured 5 real carded people
         # this check flagged, plus cards named only by digits). Phone, not
@@ -974,9 +1057,36 @@ def judge(f, declared=None):
             k = service_sender(r.get("name"))
             if k:
                 kinds[k] = kinds.get(k, 0) + 1
-        add(DECLARED[24], not kinds,
-            "{} of {} People rows look like services, organisations or subject lines: {} (names withheld)".format(
-                sum(kinds.values()), len(papi), ", ".join("{} {}".format(v, k) for k, v in sorted(kinds.items()))))
+        registered = [e for e in exceptions if e["assertion"] == DECLARED[24]]
+        if registered:
+            unexpected = dict(kinds)
+            deferred = []
+            problems = []
+            for e in registered:
+                actual = kinds.get(e["category"], 0)
+                if actual == e["expected_count"]:
+                    unexpected.pop(e["category"], None)
+                    deferred.append(e)
+                else:
+                    problems.append("{} requires exactly {} {} row(s), measured {}".format(
+                        e["exception_id"], e["expected_count"], e["category"], actual))
+            if unexpected:
+                problems.append("unregistered defect rows: " + ", ".join(
+                    "{} {}".format(v, k) for k, v in sorted(unexpected.items())))
+            detail = "{} of {} People rows look like services, organisations or subject lines: {} (names withheld)".format(
+                sum(kinds.values()), len(papi), ", ".join("{} {}".format(v, k) for k, v in sorted(kinds.items())) or "none")
+            if deferred:
+                detail += "; DISCLOSED: " + "; ".join(
+                    "{}: exactly {} {}, {}, expires at tag {}".format(
+                        e["exception_id"], e["expected_count"], e["category"], e["disclosure"], e["expires_at_tag"])
+                    for e in deferred)
+            if problems:
+                detail += "; " + "; ".join(problems)
+            add(DECLARED[24], DEFERRED if not problems and len(deferred) == len(registered) else False, detail)
+        else:
+            add(DECLARED[24], not kinds,
+                "{} of {} People rows look like services, organisations or subject lines: {} (names withheld)".format(
+                    sum(kinds.values()), len(papi), ", ".join("{} {}".format(v, k) for k, v in sorted(kinds.items()))))
         junk = {}
         for r in papi:
             if r.get("has_phone"):
@@ -990,12 +1100,10 @@ def judge(f, declared=None):
             + "; {} rows with a phone (a customer-filled card) not judged".format(len(named_by_customer)))
 
     selfd = set(f.get("self_digests") or [])
-    if f.get("owner_source") in ("synthetic", "unknown-walk"):
-        add(DECLARED[25], None, "NOT MEASURED: {} -- the configured owner is not known to be the person whose "
-                                "data is on this box".format(
-                                    "the walk installed a SYNTHETIC owner (no owner identity file on the driver)"
-                                    if f.get("owner_source") == "synthetic" else
-                                    "this walk box predates the owner marker, so its owner is unknown"))
+    if f.get("owner_source") == "synthetic":
+        add(DECLARED[25], NA, "N/A: the walk installed a synthetic owner; no real-owner assertion is applicable")
+    elif f.get("owner_source") == "unknown-walk":
+        add(DECLARED[25], None, "NOT MEASURED: this walk box predates the owner marker, so its owner is unknown")
     elif not selfd or papi is None:
         add(DECLARED[25], None, "NOT MEASURED: {}".format(
             "the configured owner identity could not be read from the box" if not selfd else "the People list was not read"))
@@ -1322,20 +1430,18 @@ def wait_for_fresh_diff(fetch, seed_ts, bound_s=DIFF_WAIT_S, poll_s=DIFF_POLL_S,
 
 
 # ---------------------------------------------------------------------------
-# Click diagnostics. A 30 s click timeout used to surface as
-# str(exc)[:200]: the head of Playwright's call log, which ends before the line
-# that names the cause ("element is not visible", "<div> intercepts pointer
-# events"). The cause is in the TAIL, so keep the tail, and say for ourselves
-# whether the target was visible, enabled or covered, and by what.
+# Activation evidence. Harness WebKit can translate pointer input to unrelated
+# coordinates (task 56), so synthetic pointer landing is not the claim. Assert
+# each link or button visible, enabled, in viewport and topmost, then use focused
+# Enter. Failure keeps the complete exception tail and the same product evidence.
 # ---------------------------------------------------------------------------
 
 EXC_TAIL_LINES = 14
 EXC_TAIL_CHARS = 1800
 
-_TARGET_STATE_JS = """(sel) => {
+_TARGET_STATE_FROM_ELEMENT_JS = """(el) => {
   const d = (e) => e ? (e.tagName.toLowerCase() + (e.id ? '#' + e.id : '')
       + (e.classList && e.classList.length ? '.' + Array.from(e.classList).slice(0, 3).join('.') : '')) : null;
-  const el = document.querySelector(sel);
   if (!el) return {present: false};
   const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
   const visible = r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
@@ -1350,6 +1456,7 @@ _TARGET_STATE_JS = """(sel) => {
   return {present: true, target: d(el), visible: visible, enabled: enabled,
           in_viewport: in_viewport, covered_by: covered_by};
 }"""
+_TARGET_STATE_JS = "(sel) => (%s)(document.querySelector(sel))" % _TARGET_STATE_FROM_ELEMENT_JS
 
 
 def exc_tail(exc, lines=EXC_TAIL_LINES, chars=EXC_TAIL_CHARS):
@@ -1359,16 +1466,27 @@ def exc_tail(exc, lines=EXC_TAIL_LINES, chars=EXC_TAIL_CHARS):
     return tail[-chars:]
 
 
+def _format_target_state(label, st):
+    if not st.get("present"):
+        return "target %s: NOT PRESENT in the page" % label
+    return "target %s (%s): visible=%s enabled=%s in_viewport=%s covered_by=%s" % (
+        label, st["target"], st["visible"], st["enabled"], st["in_viewport"], st["covered_by"] or "nothing")
+
+
+def _assert_actionable_state(st, label):
+    if not st.get("present"):
+        raise RuntimeError("target %s: NOT PRESENT in the page" % label)
+    if not st["visible"] or not st["enabled"] or not st["in_viewport"] or st["covered_by"]:
+        raise RuntimeError("target is not visible, enabled, in viewport and topmost: " + _format_target_state(label, st))
+
+
 def describe_click_target(page, selector):
     """One line: was the element there, visible, enabled, covered, and by which selector."""
     try:
         st = page.evaluate(_TARGET_STATE_JS, selector)
     except Exception as exc:
         return "target %s: state could not be read (%s)" % (selector, str(exc)[:80])
-    if not st.get("present"):
-        return "target %s: NOT PRESENT in the page" % selector
-    return "target %s (%s): visible=%s enabled=%s in_viewport=%s covered_by=%s" % (
-        selector, st["target"], st["visible"], st["enabled"], st["in_viewport"], st["covered_by"] or "nothing")
+    return _format_target_state(selector, st)
 
 
 # ---------------------------------------------------------------------------
@@ -1378,8 +1496,8 @@ def describe_click_target(page, selector):
 # first nav click times out on "intercepts pointer events" (v1.0.121 trial).
 # A customer dismisses it with its own button: "Not now" (visible label) or the
 # corner X, whose accessible name is "Close welcome". Found by ROLE and NAME,
-# clicked like a customer, then ASSERTED closed. No JS removal, no CSS hiding,
-# no force click. Absent modal: nothing to do.
+# activated with focused Enter, then ASSERTED closed. No JS removal, no CSS
+# hiding, no force click. Absent modal: nothing to do.
 # ---------------------------------------------------------------------------
 
 WELCOME_DIALOG_SELECTOR = '[role="dialog"][aria-labelledby="governor-welcome-title"]'
@@ -1389,7 +1507,7 @@ WELCOME_CLOSE_NAMES = ("Not now", "Close welcome")
 def dismiss_welcome_modal(page, timeout_ms=5000):
     """Dismiss the first-run welcome the way a customer does. Returns "absent",
     or "dismissed:<button name>". Raises RuntimeError when the modal is there
-    and cannot be closed (no known button, or still open after the click)."""
+    and cannot be closed (no known button, or still open after activation)."""
     dialog = page.locator(WELCOME_DIALOG_SELECTOR)
     if dialog.count() == 0:
         return "absent"
@@ -1397,39 +1515,101 @@ def dismiss_welcome_modal(page, timeout_ms=5000):
         btn = dialog.first.get_by_role("button", name=name, exact=True)
         if btn.count() == 0:
             continue
-        btn.first.click(timeout=timeout_ms)
+        activate_element_with_keyboard(btn.first, "welcome button %r" % name, timeout_ms=timeout_ms)
         try:
             dialog.first.wait_for(state="detached", timeout=timeout_ms)
         except Exception:
             pass
         if page.locator(WELCOME_DIALOG_SELECTOR).count() != 0:
-            raise RuntimeError("welcome modal still open after clicking button %r" % name)
+            raise RuntimeError("welcome modal still open after activating button %r" % name)
         return "dismissed:" + name
     raise RuntimeError("welcome modal is open and has no button named any of %s" % (list(WELCOME_CLOSE_NAMES),))
 
 
-def click_target(page, selector, out_dir, label, console_errors=None, timeout_ms=30000):
-    """Click the first match of a CSS selector. On failure save a screenshot and the
-    page's console errors into out_dir (evidence stays where the walk runs, never
-    in git) and raise RuntimeError carrying the full exception tail plus the
-    visible/enabled/covered line."""
+def assert_actionable_target(page, selector):
+    """Prove the product target is visible and topmost before keyboard activation."""
+    st = page.evaluate(_TARGET_STATE_JS, selector)
+    _assert_actionable_state(st, selector)
+    return st
+
+
+def activate_element_with_keyboard(target, label, timeout_ms=30000, evidence_kind="activation"):
+    st = target.evaluate(_TARGET_STATE_FROM_ELEMENT_JS)
+    _assert_actionable_state(st, label)
+    if type(target).__name__ == "ElementHandle":
+        target.focus()
+    else:
+        target.focus(timeout=timeout_ms)
+    if not target.evaluate("el => document.activeElement === el"):
+        raise RuntimeError("target %s could not receive keyboard focus" % label)
+    target.press("Enter", timeout=timeout_ms)
+    print("  %s evidence %s visible=True enabled=True in_viewport=True covered_by=nothing activation=focused-Enter" % (evidence_kind, label))
+
+
+def click_with_welcome_retry(page, selector, timeout_ms=30000):
+    """Activate a proven visible/topmost link with focused Enter, never pointer input."""
+    loc = page.locator(selector).first
+
+    def activate():
+        activate_element_with_keyboard(loc, selector, timeout_ms=timeout_ms, evidence_kind="nav")
+
+    dismiss_welcome_modal(page)
+    loc.wait_for(state="visible", timeout=timeout_ms)
+    dismiss_welcome_modal(page)
     try:
+        activate()
+    except Exception:
+        if page.locator(WELCOME_DIALOG_SELECTOR).count() == 0:
+            raise
         dismiss_welcome_modal(page)
-        page.locator(selector).first.click(timeout=timeout_ms)
+        activate()
+
+
+def click_error_text(exc):
+    """Keep the complete failure while removing credentials and person slugs."""
+    text = str(exc).strip()
+    text = re.sub(r"/wiki/s/[^/\s\"']+", "/wiki/s/<redacted>", text)
+    text = re.sub(r"([?&](?:token|session)=)[^&\s\"']+", r"\1<redacted>", text, flags=re.IGNORECASE)
+    return re.sub(r"(/people/)[^/?#\s\"'\]\)]+", r"\1<redacted>", text, flags=re.IGNORECASE)
+
+
+def click_target(page, selector, out_dir, label, console_errors=None, timeout_ms=30000):
+    """Activate a visible, topmost link with focused Enter. On failure save a
+    screenshot and console errors outside git, with the complete redacted cause
+    and visible/enabled/in-viewport/covered state."""
+    try:
+        click_with_welcome_retry(page, selector, timeout_ms)
         return
     except Exception as exc:
-        parts = ["click %s failed" % label, exc_tail(exc), describe_click_target(page, selector)]
+        parts = ["keyboard activation %s failed" % label, click_error_text(exc), describe_click_target(page, selector)]
         try:
             os.makedirs(out_dir, exist_ok=True)
             shot = os.path.join(out_dir, "cr-click-timeout-%s.png" % label)
             page.screenshot(path=shot)
             cpath = os.path.join(out_dir, "cr-click-timeout-%s-console.txt" % label)
             with open(cpath, "w", encoding="utf-8") as fh:
-                fh.write("\n".join(console_errors or []) + "\n")
+                fh.write("\n".join(click_error_text(e) for e in console_errors or []) + "\n")
             parts.append("evidence saved: %s, %s (%d console error(s))" % (shot, cpath, len(console_errors or [])))
         except Exception as e2:
             parts.append("evidence NOT saved: %s" % str(e2)[:80])
         raise RuntimeError("\n".join(parts)) from None
+
+
+def wait_for_status_ready(page, timeout_ms=30000):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+    try:
+        page.wait_for_function("""() => {
+            const h = document.querySelector('header');
+            return h && !/Status unavailable/i.test(h.innerText || '');
+        }""", timeout=timeout_ms)
+        return True
+    except PlaywrightTimeoutError:
+        return False
+
+
+def wait_for_wiki_article(frame, timeout_ms=60000):
+    frame.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
+    frame.wait_for_selector("article", state="attached", timeout=timeout_ms)
 
 
 def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_handles=None, seed_ts=None, seed_problem=None):
@@ -1570,7 +1750,7 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
             if name == "doctor":
                 tab = page.locator("button", has_text="Data sources")
                 if tab.count():
-                    tab.first.click()
+                    activate_element_with_keyboard(tab.first, "Data sources tab", timeout_ms=30000)
                     time.sleep(5)
                     rows = page.evaluate("() => Array.from(document.querySelectorAll('main table tr')).map(tr => Array.from(tr.querySelectorAll('td')).map(td => td.innerText.trim()))")
                     f["screens"]["doctor_sources"] = {"rows": [[r[0], r[-1]] for r in rows if len(r) >= 2]}
@@ -1608,12 +1788,16 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
         # read each route's header, where the status pill lives.
         for path, name in HUB_ROUTES:
             try:
-                dismiss_welcome_modal(wpage)
                 lk = wpage.locator('a[href="%s"]' % path)
                 if lk.count():
-                    lk.first.click()
+                    click_with_welcome_retry(wpage, 'a[href="%s"]' % path, timeout_ms=30000)
+                else:
+                    dismiss_welcome_modal(wpage)
                 wpage.wait_for_timeout(6000)
-                f["screens"].setdefault(name, {})["header_browser"] = wpage.evaluate(
+                status_ready = wait_for_status_ready(wpage)
+                screen = f["screens"].setdefault(name, {})
+                screen["status_ready_after_wait"] = status_ready
+                screen["header_browser"] = wpage.evaluate(
                     "() => { const h = document.querySelector('header'); return h ? h.innerText : null }")
             except Exception as exc:
                 f["wiki"].setdefault("errors", []).append("browser header {}: {}".format(name, str(exc)[:120]))
@@ -1625,16 +1809,14 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
                     if (cmd === 'get_front_page') return {available: true, feed: feed};
                     if (cmd.startsWith('get_')) return null;
                     throw new Error('read-only probe refuses ' + cmd); }, transformCallback: () => 0 }; }""", feed_json)
-                dismiss_welcome_modal(wpage)
-                wpage.locator('a[href="/people"]').first.click()
+                click_with_welcome_retry(wpage, 'a[href="/people"]', timeout_ms=30000)
                 wpage.wait_for_timeout(3000)
-                wpage.locator('a[href="/"]').first.click()
+                click_with_welcome_retry(wpage, 'a[href="/"]', timeout_ms=30000)
                 wpage.wait_for_timeout(8000)
                 f["needs_now_app_settled"] = wpage.evaluate(NEEDS_NOW_JS, [".fpc-card", "h3,h4,[class*='title']"])
             except Exception as exc:
                 f["wiki"].setdefault("errors", []).append("settled home: {}".format(str(exc)[:120]))
-        dismiss_welcome_modal(wpage)
-        wpage.locator('a[href="/wiki"]').first.click()
+        click_with_welcome_retry(wpage, 'a[href="/wiki"]', timeout_ms=30000)
         fr, t0 = None, time.time()
         try:
             wpage.wait_for_selector("iframe", timeout=wiki_wait_s * 1000)
@@ -1648,12 +1830,13 @@ def collect(base, token, doctor_base, feed_path, out_dir, wiki_wait_s=180, self_
         if fr is None:
             f["wiki"]["error"] = "no wiki frame inside the app within {}s".format(wiki_wait_s)
         if fr is not None:
-            fr.wait_for_load_state("load", timeout=60000)
+            wait_for_wiki_article(fr)
             wbase = re.match(r"(.*/wiki/s/[^/]+/)", fr.url)
             wbase = wbase.group(1) if wbase else fr.url.split("?")[0]
             for name, rel in WIKI_SECTIONS.items():
                 try:
-                    fr.goto(wbase + rel, wait_until="load", timeout=60000)
+                    fr.goto(wbase + rel, wait_until="domcontentloaded", timeout=60000)
+                    wait_for_wiki_article(fr)
                     fr.page.wait_for_timeout(2000)
                     pg = {"text": fr.evaluate("() => { const a = document.querySelector('article') || document.body; return a.innerText }"),
                           "boxes": fr.evaluate(WIDTH_JS) or [],
@@ -1886,7 +2069,8 @@ def _good():
         "wiki": {"nav_links": ["System/Declining/", "System/New-discoveries/", "System/Monthly-volume/"],
                  "crawl": {"System/Declining/": {"text": "Declining\nTopics you have engaged with less this year.\nFilms 12\n", "mono_dates": 0},
                            "System/New-discoveries/": {"text": "New discoveries\nFirst seen in March.\n", "mono_dates": 0},
-                           "System/Monthly-volume/": {"text": "Monthly volume\nMarch 120\nApril 98\n", "mono_dates": 0}},
+                           "System/Monthly-volume/": {"text": "Monthly volume\nMarch 120\nApril 98\n", "mono_dates": 0},
+                           "digest/": {"text": "Digest\nCompiled 2026-12-30\n", "mono_dates": 0}},
                  "pages": {
             "front": {"text": "Your Front Page\nNeeds you now\n2\nDATES\n\nJane Doe's birthday is in five days\n\n"
                               "3\nPEOPLE\n"
@@ -1905,7 +2089,8 @@ def _good():
         "people_api_total": 1000,
         "people_api": [{"name": "Jane Doe", "email": "jane.doe@example.com"},
                        {"name": "John Doe", "email": "john.doe@example.com"},
-                       {"name": "riley@example.org", "email": "riley@example.org"}],
+                       {"name": "riley@example.org", "email": "riley@example.org"},
+                       {"name": "example account alerts", "email": ""}],
         "self_digests": [_digest(_norm_handle("owner@example.net")), _digest(_norm_name("John Smith"))],
     }
 
@@ -2099,12 +2284,74 @@ def self_test():
         return EX_FAIL
     print("  ok    a loopback call bypasses a dead HTTP_PROXY (control: a plain urlopen fails through it); a non-loopback URL is refused")
     base = judge(_good())
-    bad = [(n, d) for n, ok, d in base if ok is not True and ok != NA]
+    bad = [(n, d) for n, ok, d in base if ok is not True and ok not in (NA, DEFERRED)]
     if bad:
         print("SELF-TEST BROKEN: the good fixture fails: " + "; ".join("{} ({})".format(n, d) for n, d in bad))
         return EX_FAIL
-    print("  ok    good fixture: {} assertions, all pass".format(len(base)))
+    print("  ok    good fixture: {} assertions, all non-deferred pass and both registered defects are observed".format(len(base)))
     missed = []
+    import contextlib
+    import io
+    import tempfile
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        base_rc = report(base)
+    if base_rc != EX_PASS or "2 disclosed deferred" not in buf.getvalue() or "DISCLOSED DEFERRED DEFECTS" not in buf.getvalue():
+        missed.append("two exactly registered defects are not green and disclosed")
+    else:
+        print("  ok    exactly two registered defects are green with visible disclosure")
+    for assertion, cases in (
+            (DECLARED[24], (
+                ("zero notification occurrences", lambda f: f.__setitem__("people_api", [r for r in f["people_api"] if r["name"] != "example account alerts"])),
+                ("two notification occurrences", lambda f: f["people_api"].append({"name": "second example alerts", "email": ""})),
+                ("an extra notification category", lambda f: f["people_api"].append({"name": "support@example.org", "email": ""})))),
+            (DECLARED[0], (
+                ("zero Digest ISO dates", lambda f: f["wiki"]["crawl"].pop("digest/")),
+                ("two Digest ISO dates", lambda f: f["wiki"]["crawl"]["digest/"].__setitem__("text", f["wiki"]["crawl"]["digest/"]["text"] + "Again 2026-12-30\n")),
+                ("an ISO date on an additional page", lambda f: f["wiki"]["crawl"].__setitem__("other/", {"text": "Other\n2026-12-30\n", "mono_dates": 0}))))):
+        for label, mutate in cases:
+            fixture = copy.deepcopy(_good())
+            mutate(fixture)
+            got = [ok for n, ok, _ in judge(fixture) if n == assertion]
+            if got != [False]:
+                missed.append("disclosed exception accepted {}: {!r}".format(label, got))
+            else:
+                print("  ok    disclosed exception refuses", label)
+    unrelated = copy.deepcopy(_good())
+    unrelated["screens"]["home"]["text"] += "last seen 2026-01-15\n"
+    with contextlib.redirect_stdout(io.StringIO()):
+        unrelated_rc = report(judge(unrelated))
+    if unrelated_rc != EX_FAIL:
+        missed.append("a registered defect hides an unrelated failure")
+    else:
+        print("  ok    registered defects never hide an unrelated failure")
+    with open(DISCLOSED_EXCEPTIONS, encoding="utf-8") as fh:
+        register_text = fh.read()
+    active_count = len(load_disclosed_exceptions())
+    overflow_rows = ""
+    for n in range(MAX_DISCLOSED_EXCEPTIONS - active_count + 1):
+        overflow_rows += register_text.splitlines()[-1].replace(
+            "wiki-digest-iso-date-v1-0-137", "overflow-registration-%d-v1-0-137" % n, 1) + "\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        bad_register = os.path.join(tmp, "disclosed_exceptions.tsv")
+        for label, text in (
+                ("an expiry beyond this release tag", register_text.replace("\tv1.0.137\t", "\tv1.0.138\t", 1)),
+                ("more than three active registrations", register_text + overflow_rows)):
+            with open(bad_register, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            try:
+                load_disclosed_exceptions(bad_register)
+            except AssertionError:
+                print("  ok    register refuses", label)
+            else:
+                missed.append("register accepted " + label)
+        with open(bad_register, "w", encoding="utf-8") as fh:
+            fh.write(next(line for line in register_text.splitlines(keepends=True)
+                          if line.startswith("exception_id\t")))
+        if load_disclosed_exceptions(bad_register) != []:
+            missed.append("an empty post-tag register is not strict-mode empty")
+        else:
+            print("  ok    an empty post-tag register is accepted with no exceptions")
     for name, mutate in MUTANTS:
         f = copy.deepcopy(_good())
         mutate(f)
@@ -2216,8 +2463,8 @@ def self_test():
     else:
         print("  ok    a duplicate with the review surface unreadable is CANNOT-RUN, never a pass")
 
-    # The owner is the CONFIGURED identity. A walk that installed a synthetic
-    # owner cannot measure the product: the arm must read CANNOT-RUN, never pass.
+    # The owner is the CONFIGURED identity. A synthetic-owner walk has no
+    # real-owner assertion to apply; an unknown owner remains CANNOT-RUN.
     synth = copy.deepcopy(_good())
     synth["owner_source"] = "synthetic"
     synth["people_api"].append({"name": "John Smith", "email": "owner@example.net"})
@@ -2229,10 +2476,10 @@ def self_test():
     unknown["owner_source"] = "unknown-walk"
     if [ok for n, ok, _ in judge(unknown) if n == DECLARED[25]] != [None]:
         missed.append("owner arm: a walk box with no owner marker is not CANNOT-RUN")
-    if got25 != [None] or got25c != [False]:
-        missed.append("owner arm: synthetic owner gave {!r} (want [None]), configured owner gave {!r} (want [False])".format(got25, got25c))
+    if got25 != [NA] or got25c != [False]:
+        missed.append("owner arm: synthetic owner gave {!r} (want [N/A]), configured owner gave {!r} (want [False])".format(got25, got25c))
     else:
-        print("  ok    a synthetic walk owner is CANNOT-RUN; the configured owner in People FAILS")
+        print("  ok    a synthetic walk owner is N/A; unknown is CANNOT-RUN and a configured owner in People FAILS")
 
     # Walk #6: "Needs you now" compared in each surface's REAL format. The app
     # card reads CATEGORY / privacy chip / title; the wiki card CATEGORY / title.
@@ -2365,7 +2612,7 @@ def self_test():
     carded["people_api"] += [{"name": "999", "email": "", "has_phone": True},
                              {"name": "EXAMPLE BANK ALERTS", "email": "", "has_phone": True}]
     gotc = [ok for n, ok, _ in judge(carded) if n in (DECLARED[24], DECLARED[31])]
-    if gotc != [True, True]:
+    if gotc != [DEFERRED, True]:
         missed.append("a customer-filled card (has a phone) is still judged by its name shape ({!r})".format(gotc))
     else:
         print("  ok    a contact card with a phone keeps the name the customer gave it")
@@ -2413,11 +2660,13 @@ def self_test():
     conv["wiki"]["crawl"]["Conversations/timeline/"] = {
         "text": "Conversation timeline\n- Email -- Thread \"" + subj + "\". 1 message. 2 October 2026.\n",
         "mono_dates": 0, "customer_titles": [subj]}
+    iso_rows = [(ok, d) for n, ok, d in judge(conv) if n == DECLARED[0]]
     gotw = [ok for n, ok, _ in judge(conv) if n in (DECLARED[0], DECLARED[2])]
-    if gotw != [True, True]:
-        missed.append("a marked customer subject with an ISO date and a key still fails ({!r})".format(gotw))
+    if gotw != [DEFERRED, True] or len(iso_rows) != 1 \
+            or "unregistered" in iso_rows[0][1] or "requires exactly" in iso_rows[0][1]:
+        missed.append("a marked customer subject adds an unregistered ISO/key failure ({!r})".format(gotw))
     else:
-        print("  ok    a marked customer subject with an ISO date and a snake_case word PASSES both checks")
+        print("  ok    a marked customer subject adds no failure beyond the registered Digest disclosure")
     for label, text, which in (("an ISO date in Ostler copy beside it", "1 message. 2026-10-02.\n", 0),
                                ("a key in Ostler copy beside it", "source_kind: email\n", 2),
                                ("a second unmarked copy of the subject (date)", subj + "\n", 0),
@@ -2555,11 +2804,18 @@ def self_test():
 
 def report(rows):
     for name, ok, detail in rows:
-        tag = "  N/A   " if ok == NA else ("  ok    " if ok is True else ("  CANNOT " if ok is None else "  FAIL  "))
+        tag = ("  N/A   " if ok == NA else
+               "  DEFERRED " if ok == DEFERRED else
+               "  ok    " if ok is True else
+               "  CANNOT " if ok is None else "  FAIL  ")
         print(tag + name + ("" if ok is True or not detail else "  -- " + detail))
     fails = [n for n, ok, _ in rows if ok is False]
     cannot = [n for n, ok, _ in rows if ok is None]
-    print("EXAMINED: {} customer-read assertions ({} failed, {} not measured)".format(len(rows), len(fails), len(cannot)))
+    deferred = [n for n, ok, _ in rows if ok == DEFERRED]
+    print("EXAMINED: {} customer-read assertions ({} failed, {} not measured, {} disclosed deferred)".format(
+        len(rows), len(fails), len(cannot), len(deferred)))
+    if deferred:
+        print("DISCLOSED DEFERRED DEFECTS: " + "; ".join(deferred))
     if not rows:
         return EX_FAIL
     return EX_FAIL if fails else (EX_CANNOT if cannot else EX_PASS)

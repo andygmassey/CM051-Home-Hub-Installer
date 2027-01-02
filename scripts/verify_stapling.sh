@@ -73,13 +73,10 @@ set -euo pipefail
 # that is actually embedded in the bundle, which is precisely what the gate
 # claims to be testing.
 #
-# PROVED TO DISCRIMINATE, and the control is one the build itself provides:
-# the nested assistant-agent/OstlerAssistant.app is deliberately unstapled and
-# the build labels it [expected-unstapled]. Measured on artefact 287:
-#     three shipped bundles  -> PASS with the network blocked
-#     the expected-unstapled -> FAILS with the network blocked
-# Without that second arm this change would be indistinguishable from one that
-# simply makes everything pass.
+# PROVED TO DISCRIMINATE by the synthetic suite: its all-stapled control passes,
+# while the nested upgrade-payload assistant returning 65 makes the gate red.
+# That payload sits below the old depth cap, so the negative control proves both
+# enumeration and rejection rather than merely exercising a visible app.
 #
 # Override STAPLER_NO_NETWORK=0 to restore the old online behaviour for
 # diagnosis. Tests inject their own shim through STAPLER_CMD as before.
@@ -145,18 +142,16 @@ cleanup() {
 trap cleanup EXIT
 
 # --------------------------------------------------------------------------
-# Discover every .app bundle inside the mount.
-#
-# -maxdepth 6 is generous: OstlerInstaller.app/Contents/Resources/
-# assistant-agent/OstlerAssistant.app sits at depth 5 from the mount
-# root. Anything deeper is unusual enough to be worth surfacing.
+# Discover every .app bundle inside the mount. No depth cap: the upgrade payload
+# is intentionally nested inside Ostler.app's Resources tree and must not become
+# invisible to this gate.
 #
 # Sorted so the report is stable across runs (useful for diffing two
 # cuts and for cut-record recording under SHIPPING_LEDGER.yaml).
 # --------------------------------------------------------------------------
 APPS=()
 while IFS= read -r line; do APPS+=("$line"); done < <(
-    find "${MOUNT}" -maxdepth 6 -name '*.app' -type d 2>/dev/null | LC_ALL=C sort
+    find "${MOUNT}" -name '*.app' -type d 2>/dev/null | LC_ALL=C sort
 )
 
 if [[ "${#APPS[@]}" -eq 0 ]]; then

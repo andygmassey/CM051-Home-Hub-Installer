@@ -17,6 +17,7 @@ on:
       - 'tests/test_reply_debt_probe_names_the_missed_debt.py'
       - 'tests/test_morning_reply_naming_top_n.py'
       - 'tests/test_morning_brief_repeat_evidence.py'
+      - 'tests/test_wow_moments_declares_owner_destination.py'
       - '.github/workflows/wow-moment-probes.yml'
   push:
     branches: [main]
@@ -45,3 +46,6 @@ jobs:
       - name: a repeated brief line leaves hashes and line numbers on the box, never its text, and the verdict count is unchanged
         if: always()
         run: python3 tests/test_morning_brief_repeat_evidence.py
+      - name: the Hub reader declares owner_own_brief and an undeclared read stays refused
+        if: always()
+        run: python3 tests/test_wow_moments_declares_owner_destination.py

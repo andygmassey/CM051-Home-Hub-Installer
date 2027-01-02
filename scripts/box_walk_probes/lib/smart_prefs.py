@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Smart Preferences walk probes: the shared fixture, box readers and judges.
 
+Enabled boxes run the five behavioural proofs below. This release's disabled
+boxes instead require the same explicit disabled record, absent schedule and
+empty, non-degraded route on every probe; any half-present state is FAIL.
+
 Five BLOCKING probes (OS003 docs/SMART_PREFERENCES_SPEC.md, "Done means PROVEN"):
 
   derived_preferences_runs         the cm019 venv imports yaml + the derive
@@ -419,6 +423,14 @@ def _derive_until_pass(prev, budget, total, kick=None, wait=None, clock=time.tim
 
 def seed_main():
     out = {"state": "failed", "why": "", "points_written": 0, "facts_written": 0}
+    status = _status()
+    code, body, err = _route("all")
+    if status.get("outcome") == "disabled" or (isinstance(body, dict) and body.get("disabled") is True):
+        out.update(state="disabled", why="Derived preferences are disabled in this release.",
+                   derive={"ran_after_seed": False, "outcome": status.get("outcome"),
+                           "reason": status.get("reason"), "waited_s": 0, "total_s": 0})
+        print(json.dumps(out))
+        return 0
     code, info, err = _qdrant("GET", "/collections/%s" % COLLECTION)
     if code != 200:
         out["why"] = "collection %s not readable: status=%s %s" % (COLLECTION, code, err)
@@ -634,10 +646,13 @@ def broad_categories(body, items):
 def box_served_main():
     imp, scheduled = _engine_state()
     m = _marker()
+    status = _status()
     f = {"fixture": fixture_presence(),
          "seed": {"marker": bool(m), "ran_after_seed": bool(m.get("ran_after_seed")), "outcome": m.get("outcome"),
                   "waited_s": m.get("waited_s"), "total_s": m.get("total_s"), "kick_mark_left": m.get("kick_mark_left"),
                   "seed_state_env": os.environ.get("OSTLER_SMARTPREFS_SEED_STATE", "")},
+         "scheduled": scheduled,
+         "status": {"present": bool(status), "outcome": status.get("outcome"), "reason": status.get("reason")},
          "engine_can_run": imp["rc"] == 0 and scheduled, "engine_why": "" if imp["rc"] == 0 and scheduled else
          ("not scheduled" if not scheduled else "import failed: %s" % imp["err"])}
     # TWO READS. Breadth is a statement about the BROAD tier, so it reads the
@@ -669,6 +684,9 @@ def box_served_main():
     f["route"] = {"status": code, "degraded": bool(body.get("degraded")) if isinstance(body, dict) else True,
                   "items": len(items), "categories": broad_cats, "categories_all": sorted(cats),
                   "tier_mode": tier_mode, "broad_status": bcode,
+                  "disabled": body.get("disabled") if isinstance(body, dict) else None,
+                  "disabled_reason": body.get("disabled_reason") if isinstance(body, dict) else None,
+                  "still_learning": bool(body.get("still_learning")) if isinstance(body, dict) else False,
                   "dislike": find(DISLIKE), "owner_like": find(OWNER_LIKE), "other_like": find(OTHER_LIKE)}
     print(json.dumps(f))
     return 0
@@ -712,6 +730,9 @@ def box_brief_main():
     import wow_moments as wm
     served = json.loads(_capture(box_served_main))
     f = {"served": served}
+    if (served.get("route") or {}).get("disabled") is True or (served.get("status") or {}).get("outcome") == "disabled":
+        print(json.dumps(f))
+        return 0
     prompt = wm._morning_prompt()
     if not prompt:
         f["cannot"] = "no morning-brief job in ~/.ostler/assistant-config/config.toml (no brief channel was set up)"
@@ -800,9 +821,28 @@ def names_any(text, labels):
 # judges. Each returns [(assertion, state, detail)], state in ok|FAIL|CANNOT.
 # ---------------------------------------------------------------------------
 
+def _disabled_rows(f):
+    r, s = f.get("route") or {}, f.get("status") or {}
+    if r.get("disabled") is not True and s.get("outcome") != "disabled":
+        return None
+    honest = (r.get("status") == 200 and r.get("disabled") is True and r.get("items") == 0
+              and r.get("degraded") is False and not r.get("still_learning")
+              and "disabled in this release" in str(r.get("disabled_reason", ""))
+              and s.get("outcome") == "disabled"
+              and "disabled in this release" in str(s.get("reason", ""))
+              and f.get("scheduled") is False)
+    return [("derived preferences are explicitly disabled with no live schedule or feature claim",
+             "ok" if honest else "FAIL",
+             "route_status=%s route_disabled=%s items=%s degraded=%s still_learning=%s scheduled=%s status=%s"
+             % (r.get("status"), r.get("disabled"), r.get("items"), r.get("degraded"),
+                r.get("still_learning"), f.get("scheduled"), s.get("outcome")))]
+
+
 def _gate(f):
-    """Shared preconditions for the four probes that read what derive produced.
-    -> CANNOT/FAIL rows if the measurement cannot stand, else None."""
+    """Shared preconditions for enabled boxes, or the explicit disabled proof."""
+    disabled = _disabled_rows(f)
+    if disabled is not None:
+        return disabled
     fx, sd = f.get("fixture") or {}, f.get("seed") or {}
     if fx.get("points") is None or fx.get("facts") is None:
         return [("seed fixture is readable back from the stores", "CANNOT", fx.get("error") or "no reading")]
@@ -841,11 +881,17 @@ def judge_runs(f):
         r = f.get(key) or {}
         rows.append(("cm019 venv python: " + name, "ok" if r.get("rc") == 0 else "FAIL",
                      "" if r.get("rc") == 0 else "rc=%s %s" % (r.get("rc"), r.get("err"))))
-    rows.append(("the derive LaunchAgent is scheduled", "ok" if f.get("scheduled") else "FAIL",
-                 "" if f.get("scheduled") else "no com.ostler.derive-preferences plist"))
     s = f.get("status") or {}
+    disabled = s.get("outcome") == "disabled"
+    scheduled_ok = not f.get("scheduled") if disabled else f.get("scheduled")
+    rows.append(("the derive LaunchAgent is absent when disabled and scheduled when enabled",
+                 "ok" if scheduled_ok else "FAIL", "scheduled=%s outcome=%s" % (f.get("scheduled"), s.get("outcome"))))
     lg = f.get("log") or {}
-    if not s.get("present"):
+    if disabled:
+        rows.append(("the release records derived preferences disabled",
+                     "ok" if s.get("present") and "disabled in this release" in str(s.get("reason", "")) else "FAIL",
+                     "outcome=%s reason=%s" % (s.get("outcome"), s.get("reason"))))
+    elif not s.get("present"):
         why = "no state/derived-preferences.json: the tick has never recorded a pass"
         broken = any(r[1] == "FAIL" for r in rows)
         rows.append(("a derive pass completed", "FAIL" if broken else "CANNOT", why))

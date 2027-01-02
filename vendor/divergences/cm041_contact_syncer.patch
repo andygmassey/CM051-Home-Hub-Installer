@@ -1315,11 +1315,50 @@
  
 --- a/places_ingest.py
 +++ b/places_ingest.py
-@@ -489,6 +489,22 @@
-             len(payloads),
+@@ -381,7 +381,7 @@
+     from qdrant_client import QdrantClient
+     from qdrant_client.models import PointStruct
+ 
+-    qdrant = QdrantClient(url=qdrant_url)
++    qdrant = QdrantClient(url=qdrant_url, timeout=60.0)
+ 
+     # Determine the right vector size: prefer the existing collection's, else
+     # what the first successful embedding yields, else the 768 default.
+@@ -415,12 +415,24 @@
+     if not points:
+         return counts
+ 
+-    try:
+-        qdrant.upsert(collection_name=PLACE_COLLECTION, points=points)
+-        counts["written"] = len(points)
+-    except Exception as exc:
+-        logger.error("Qdrant upsert failed: %s", exc)
+-        counts["errors"] = len(points)
++    batch_size = 64
++    for start in range(0, len(points), batch_size):
++        batch = points[start:start + batch_size]
++        try:
++            qdrant.upsert(
++                collection_name=PLACE_COLLECTION,
++                points=batch,
++                wait=True,
++            )
++            counts["written"] += len(batch)
++        except Exception as exc:
++            logger.error(
++                "Qdrant upsert failed for Places batch %d-%d: %s",
++                start + 1,
++                start + len(batch),
++                exc,
++            )
++            counts["errors"] += len(batch)
+ 
+     return counts
+ 
+@@ -490,6 +502,22 @@
          )
          status = "error_empty_result"
-+
+ 
 +    # Third guard (walk #16: "0 written, 979 errors ... status=ok"). A step
 +    # whose writes all fail is an error, never ok. Any upsert error means the
 +    # status cannot be ok; ALL failing is reported separately so the log names
@@ -1335,9 +1374,10 @@
 +            upsert_counts["errors"], len(payloads),
 +            upsert_counts["written"], status,
 +        )
- 
++
      return {
          "status": status,
+         "meeting_locations": len(meeting_rows),
 --- a/privacy_model.py
 +++ b/privacy_model.py
 @@ -65,7 +65,7 @@

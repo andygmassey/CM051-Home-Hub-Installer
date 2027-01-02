@@ -1,3 +1,14 @@
+--- a/README.md
++++ b/README.md
+@@ -68,7 +68,7 @@
+ 
+ ## Public API – what downstream consumers use
+ 
+-Out-of-tree consumers (CM048 `ingest.py`, CM041 `marvin_api` +
++Out-of-tree consumers (CM048 `ingest.py`, CM041 `assistant_api` +
+ `whatsapp_bridge`) import exactly one symbol:
+ 
+ ```python
 --- a/audit_log.py
 +++ b/audit_log.py
 @@ -119,8 +119,30 @@
@@ -68,6 +79,47 @@
 -                _default_log = AuditLog(path)
 +                _default_log = AuditLog(path, encryption_key_hex)
      _default_log.log(event_type, source, details, ip_address, success)
+--- a/consent.py
++++ b/consent.py
+@@ -133,6 +133,7 @@
+     hub_version: Optional[str] = None,
+     user_id: Optional[str] = None,
+     scope: Optional[str] = None,
++    legal_note: Optional[dict] = None,
+ ) -> Path:
+     """Persist a consent record for ``tickbox_id``.
+ 
+@@ -161,6 +162,15 @@
+             EU AI Act Annex III: a future emotion-recognition feature
+             requires a NEW tickbox, never silent expansion of an
+             existing record.
++        legal_note: Optional pin of a REGION-CHOSEN legal note shown with
++            the wording (CM051, 2026-10-24: the spoken-capture note follows
++            the Mac's region). A dict with ``region`` (ISO-3166 alpha-2 or
++            ``"none"``), ``variant``, ``text`` and ``sha256``; stored as
++            ``legal_note_region`` / ``legal_note_variant`` /
++            ``legal_note_text`` / ``legal_note_sha256``. Absent on records
++            written before it existed; readers must treat it as optional.
++            ``wording_hash`` stays the hash of ``wording_text``, so
++            :func:`is_current` and every gate keyed on it are unchanged.
+ 
+     Returns:
+         Path to the consent file (single registry, not per-tickbox).
+@@ -202,6 +212,14 @@
+         "user_id": user_id,
+         "scope": scope,
+     }
++    if legal_note is not None:
++        for key in ("region", "variant", "text", "sha256"):
++            if not legal_note.get(key):
++                raise ValueError(f"legal_note.{key} is required")
++        record["legal_note_region"] = legal_note["region"]
++        record["legal_note_variant"] = legal_note["variant"]
++        record["legal_note_text"] = legal_note["text"]
++        record["legal_note_sha256"] = legal_note["sha256"]
+ 
+     registry = _load_registry()
+     registry["schema_version"] = CONSENT_SCHEMA_VERSION
 --- a/consent_cli.py
 +++ b/consent_cli.py
 @@ -40,7 +40,9 @@
@@ -189,7 +241,47 @@
      )
      return 0
  
-@@ -163,6 +234,17 @@
+@@ -133,6 +204,39 @@
+     return 0
+ 
+ 
++WORDING_HASHES_FILE = "consent_wording_hashes.json"
++
++
++def _cmd_publish_wording(_args: argparse.Namespace) -> int:
++    """Write the SHA-256 of every bundled wording to
++    ``posture/consent_wording_hashes.json``.
++
++    The Hub app (CM042 RemoteCapture) gates capture on a persisted
++    ``wording_hash``. It must compare that against the wording THIS install
++    ships, not a constant compiled into the app, or every wording change
++    refuses every customer. install.sh runs this on every install that has
++    the security module, so the file always describes the shipped build.
++    Absent or unreadable is refused by the app (fail closed).
++    """
++    posture = consent._consent_dir()
++    payload = {
++        "schema_version": 1,
++        "tickboxes": {
++            tickbox_id: {
++                "wording_hash": cs.sha256(),
++                "wording_version": cs.version,
++            }
++            for tickbox_id, cs in sorted(TICKBOX_REGISTRY.items())
++        },
++    }
++    path = posture / WORDING_HASHES_FILE
++    tmp = path.with_suffix(".json.tmp")
++    tmp.write_text(json.dumps(payload, indent=2) + "\n")
++    os.chmod(tmp, 0o600)
++    tmp.replace(path)
++    return 0
++
++
+ def _cmd_remove_all(_args: argparse.Namespace) -> int:
+     """Wipe the consent registry. install.sh calls this when the user
+     declines the Article 9 screen, to leave no ``~/.ostler/`` residue.
+@@ -163,6 +267,17 @@
          "--hub-version",
          default=os.environ.get("OSTLER_HUB_VERSION", "0.1.0"),
      )
@@ -207,47 +299,19 @@
      p_rec.set_defaults(func=_cmd_record)
  
      p_show = sub.add_parser("show", help="print one record as JSON")
---- a/consent.py
-+++ b/consent.py
-@@ -133,6 +133,7 @@
-     hub_version: Optional[str] = None,
-     user_id: Optional[str] = None,
-     scope: Optional[str] = None,
-+    legal_note: Optional[dict] = None,
- ) -> Path:
-     """Persist a consent record for ``tickbox_id``.
+@@ -181,6 +296,12 @@
+     )
+     p_txt.set_defaults(func=_cmd_text)
  
-@@ -161,6 +162,15 @@
-             EU AI Act Annex III: a future emotion-recognition feature
-             requires a NEW tickbox, never silent expansion of an
-             existing record.
-+        legal_note: Optional pin of a REGION-CHOSEN legal note shown with
-+            the wording (CM051, 2026-10-24: the spoken-capture note follows
-+            the Mac's region). A dict with ``region`` (ISO-3166 alpha-2 or
-+            ``"none"``), ``variant``, ``text`` and ``sha256``; stored as
-+            ``legal_note_region`` / ``legal_note_variant`` /
-+            ``legal_note_text`` / ``legal_note_sha256``. Absent on records
-+            written before it existed; readers must treat it as optional.
-+            ``wording_hash`` stays the hash of ``wording_text``, so
-+            :func:`is_current` and every gate keyed on it are unchanged.
- 
-     Returns:
-         Path to the consent file (single registry, not per-tickbox).
-@@ -202,6 +212,14 @@
-         "user_id": user_id,
-         "scope": scope,
-     }
-+    if legal_note is not None:
-+        for key in ("region", "variant", "text", "sha256"):
-+            if not legal_note.get(key):
-+                raise ValueError(f"legal_note.{key} is required")
-+        record["legal_note_region"] = legal_note["region"]
-+        record["legal_note_variant"] = legal_note["variant"]
-+        record["legal_note_text"] = legal_note["text"]
-+        record["legal_note_sha256"] = legal_note["sha256"]
- 
-     registry = _load_registry()
-     registry["schema_version"] = CONSENT_SCHEMA_VERSION
++    p_pub = sub.add_parser(
++        "publish-wording",
++        help="write posture/consent_wording_hashes.json for this build",
++    )
++    p_pub.set_defaults(func=_cmd_publish_wording)
++
+     p_rm = sub.add_parser(
+         "remove-all", help="wipe consent registry (decline-and-abort)",
+     )
 --- a/database.py
 +++ b/database.py
 @@ -25,16 +25,23 @@
@@ -335,12 +399,10 @@
  
  # 32 bytes, hex encoded. Matches what ostler-migrate-dbs documents and
  # what passphrase.derive_key().hex() produces.
-@@ -162,8 +167,173 @@
-     if override:
-         return Path(override)
+@@ -164,6 +169,232 @@
      return default_key_file()
-+
-+
+ 
+ 
 +# ---------------------------------------------------------------------------
 +# KEYCHAIN (v1.0.129). The key no longer rests as hex in a file.
 +#
@@ -356,6 +418,12 @@
 +# the same code runs from a LaunchAgent (measured: a gui/<uid> agent reads
 +# an item written by `security -i`) and the key never appears in argv: the
 +# write goes in on stdin via `security -i`.
++#
++# Never a dialog: before any find/add the keychain must be positively
++# UNLOCKED (_keychain_lock_state); locked or undeterminable -> unavailable
++# without calling security. The calls also run with stdin=/dev/null and in a
++# new session (no controlling tty). SECURITYSESSIONID is left alone: changing
++# it would cut the process off from the login keychain.
 +#
 +# Isolation: the Keychain is consulted only for the DEFAULT install home. An
 +# explicit OSTLER_DB_KEY_FILE, or a non-default OSTLER_HOME, keeps the old
@@ -398,6 +466,60 @@
 +    return None
 +
 +
++LOCK_UNLOCKED, LOCK_LOCKED, LOCK_UNKNOWN = "unlocked", "locked", "unknown"
++_KSEC_UNLOCK_STATE_BIT = 1  # kSecUnlockStateStatus in SecKeychainGetStatus
++
++
++def _keychain_lock_state(path: str) -> str:
++    """Non-interactive lock probe: SecKeychainGetStatus via ctypes.
++
++    Measured (macOS, throwaway keychain, ssh session): status 7 unlocked,
++    2 locked; it never prompts. `security find-generic-password` on a locked
++    keychain exits 36 with no stderr here, but in a GUI session it can raise
++    the unlock-password dialog, and `show-keychain-info` fails with 36
++    "User interaction is not allowed" on a locked one, so neither is used to
++    DETECT. Anything not positively unlocked (framework missing, call fails)
++    is LOCK_UNKNOWN and treated as unavailable: fail closed.
++    """
++    try:
++        import ctypes
++        import ctypes.util
++        lib = ctypes.util.find_library("Security")
++        if not lib:
++            return LOCK_UNKNOWN
++        sf = ctypes.CDLL(lib)
++        sf.SecKeychainOpen.argtypes = [ctypes.c_char_p,
++                                       ctypes.POINTER(ctypes.c_void_p)]
++        sf.SecKeychainGetStatus.argtypes = [ctypes.c_void_p,
++                                            ctypes.POINTER(ctypes.c_uint32)]
++        ref = ctypes.c_void_p()
++        if sf.SecKeychainOpen(path.encode(), ctypes.byref(ref)) != 0 or not ref:
++            return LOCK_UNKNOWN
++        st = ctypes.c_uint32()
++        if sf.SecKeychainGetStatus(ref, ctypes.byref(st)) != 0:
++            return LOCK_UNKNOWN
++        return (LOCK_UNLOCKED if st.value & _KSEC_UNLOCK_STATE_BIT
++                else LOCK_LOCKED)
++    except Exception:
++        return LOCK_UNKNOWN
++
++
++def _keychain_unusable() -> Optional[str]:
++    """Reason string if the pinned keychain is absent OR not positively
++    unlocked, else None. Runs BEFORE every find/add so a locked keychain never
++    reaches a call that can raise the macOS unlock-password dialog."""
++    missing = _keychain_missing()
++    if missing:
++        return missing
++    state = _keychain_lock_state(keychain_path())
++    if state == LOCK_UNLOCKED:
++        return None
++    if state == LOCK_LOCKED:
++        return (f"keychain {keychain_path()} is locked; not calling security "
++                "(it could raise an unlock dialog)")
++    return f"could not determine whether keychain {keychain_path()} is locked"
++
++
 +def keychain_available() -> bool:
 +    """True when the macOS `security` tool exists on this host."""
 +    return os.path.exists(_SECURITY_BIN)
@@ -423,7 +545,7 @@
 +    REASON_KEYCHAIN_MALFORMED, and the caller must NOT fall through to
 +    plaintext on it.
 +    """
-+    missing = _keychain_missing()
++    missing = _keychain_unusable()
 +    if missing:
 +        return DbKey(None, None, REASON_KEYCHAIN_UNAVAILABLE, missing)
 +    try:
@@ -432,7 +554,7 @@
 +             "-s", keychain_service(), "-a", KEYCHAIN_ACCOUNT, "-w",
 +             keychain_path()],
 +            capture_output=True, text=True, timeout=20,
-+            stdin=subprocess.DEVNULL,
++            stdin=subprocess.DEVNULL, start_new_session=True,
 +        )
 +    except (OSError, subprocess.SubprocessError) as exc:
 +        return DbKey(None, None, REASON_KEYCHAIN_UNAVAILABLE,
@@ -449,8 +571,8 @@
 +                     f"the Keychain item is not 64 hex characters ({len(raw)})")
 +    return DbKey(raw.lower(), SOURCE_KEYCHAIN, None,
 +                 f'Keychain item "{keychain_service()}"')
- 
- 
++
++
 +def write_keychain_key(key_hex: str) -> None:
 +    """Store the key in the login Keychain and read it back.
 +
@@ -461,14 +583,15 @@
 +        raise OSError("refusing to store a key that is not 64 hex characters")
 +    if not keychain_available():
 +        raise OSError("the macOS security tool is not present")
-+    missing = _keychain_missing()
++    missing = _keychain_unusable()
 +    if missing:
 +        raise OSError(missing)
 +    cmd = (f'add-generic-password -U -s "{keychain_service()}" '
 +           f'-a "{KEYCHAIN_ACCOUNT}" -w {key_hex.lower()} "{keychain_path()}"\n')
 +    try:
 +        proc = subprocess.run([_SECURITY_BIN, "-i"], input=cmd,
-+                              capture_output=True, text=True, timeout=20)
++                              capture_output=True, text=True, timeout=20,
++                              start_new_session=True)
 +    except (OSError, subprocess.SubprocessError) as exc:
 +        raise OSError(f"could not run security: {exc.__class__.__name__}")
 +    back = read_keychain_key()
@@ -509,7 +632,7 @@
  def _mode_bits(path: Path) -> int:
      return stat.S_IMODE(path.lstat().st_mode)
  
-@@ -273,4 +443,22 @@
+@@ -273,4 +504,22 @@
      if env_key:
          return DbKey(env_key, SOURCE_ENV, None, None)
  
@@ -546,6 +669,24 @@
              file=sys.stderr,
          )
          return 2
+--- a/passphrase.py
++++ b/passphrase.py
+@@ -761,8 +761,13 @@
+ 
+     try:
+         from .audit_log import AuditLog, EVENT_PASSPHRASE_CHANGE
+-        audit = AuditLog(config_dir / "audit.db")
+-        audit.log(EVENT_PASSPHRASE_CHANGE, source="change_passphrase")
++        # v1.0.129: audit.db is keyed with the key the services use (the
++        # resolved database key). No key -> no entry; never a plaintext file.
++        from .db_key import resolve_db_key
++        _audit_key = resolve_db_key().key
++        if _audit_key:
++            audit = AuditLog(config_dir / "audit.db", _audit_key)
++            audit.log(EVENT_PASSPHRASE_CHANGE, source="change_passphrase")
+     except Exception:
+         pass  # Audit log failure should not block passphrase change
+ 
 --- a/passphrase_recovery_cli.py
 +++ b/passphrase_recovery_cli.py
 @@ -54,13 +54,15 @@
@@ -682,24 +823,6 @@
          key_file=args.key_file,
      )
  
---- a/passphrase.py
-+++ b/passphrase.py
-@@ -761,8 +761,13 @@
- 
-     try:
-         from .audit_log import AuditLog, EVENT_PASSPHRASE_CHANGE
--        audit = AuditLog(config_dir / "audit.db")
--        audit.log(EVENT_PASSPHRASE_CHANGE, source="change_passphrase")
-+        # v1.0.129: audit.db is keyed with the key the services use (the
-+        # resolved database key). No key -> no entry; never a plaintext file.
-+        from .db_key import resolve_db_key
-+        _audit_key = resolve_db_key().key
-+        if _audit_key:
-+            audit = AuditLog(config_dir / "audit.db", _audit_key)
-+            audit.log(EVENT_PASSPHRASE_CHANGE, source="change_passphrase")
-     except Exception:
-         pass  # Audit log failure should not block passphrase change
- 
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -17,19 +17,25 @@
@@ -735,17 +858,6 @@
  ]
  # OPF (OpenAI Privacy Filter) runtime – pulled in only when the
  # caller actually needs the privacy classifier. Switched from
---- a/README.md
-+++ b/README.md
-@@ -68,7 +68,7 @@
- 
- ## Public API – what downstream consumers use
- 
--Out-of-tree consumers (CM048 `ingest.py`, CM041 `marvin_api` +
-+Out-of-tree consumers (CM048 `ingest.py`, CM041 `assistant_api` +
- `whatsapp_bridge`) import exactly one symbol:
- 
- ```python
 --- a/requirements.txt
 +++ b/requirements.txt
 @@ -3,7 +3,7 @@

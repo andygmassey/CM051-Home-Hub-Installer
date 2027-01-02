@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""A click timeout in the customer-read probe must name its cause.
+"""A covered navigation target must fail before keyboard activation and name its cause.
 
-v1.0.120 walk: the log stopped at 'locator resolved to <a href="/people" ...>'
-because the probe printed str(exc)[:200], cutting off the line that says WHY
-(for a covered link: '<div ...> intercepts pointer events'). This drives the
-real click_target() in Chromium against a synthetic page whose link is covered
-by an overlay, and asserts the failure text names 'intercepts pointer events',
-that the target is reported as covered with the covering selector, and that a
-screenshot plus the console errors are written to the evidence dir (never
-committed). Control: an uncovered link clicks without raising.
+The v1.0.120 walk hid the covering element beyond the first 200 exception chars.
+This drives the real click_target() in Chromium against a synthetic covered link,
+asserts the pre-activation topmost failure names the covering selector, and checks
+screenshot/console evidence outside git. Control: an uncovered link activates with
+focused Enter. The probe claim is visible, correctly hit-testable and actionable,
+not that a synthetic pointer click lands (task 56).
 
 CUSTOMER_READ_SUBJECT=<path> points at another copy of customer_read.py (used to
 show RED on main, which has no click_target: the fallback reproduces main's
@@ -84,7 +82,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as out:
     print("  --- failure text the walk would print ---")
     print("\n".join("      " + l for l in msg.splitlines()[-12:]))
     print("  ---")
-    check("the failure text names 'intercepts pointer events'", "intercepts pointer events" in msg, msg)
+    check("the failure text names the pre-activation topmost assertion", "not visible, enabled, in viewport and topmost" in msg, msg)
     check("the target is reported covered, by which selector (div#cookie-wall)", "covered_by=div#cookie-wall" in msg, msg)
     check("visible and enabled are reported", "visible=True" in msg and "enabled=True" in msg, msg)
     shot = os.path.join(out, "cr-click-timeout-people.png")

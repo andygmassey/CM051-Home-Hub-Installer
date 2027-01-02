@@ -770,16 +770,25 @@ def test_mutant_a_deleted_vector_of_a_real_person_is_red(stores, home, monkeypat
 
 def test_mutant_b_widened_exclusion_swallows_the_lookalike_and_is_red(stores, home, monkeypatch):
     monkeypatch.setenv("CCS_CARD_ID", "high")
-    # The mutant: the phone exemption is removed, so a role-style mailbox alone drops a real person.
+    # Reintroduce the removed pre-projection filter, then remove its phone
+    # exemption. This preserves the original named-rule and share-jump controls.
     fda = home / ".ostler" / "fda-module"
     (fda / "ostler_fda").unlink()
     import shutil
     shutil.copytree(ROOT / "vendor" / "ostler_fda", fda / "ostler_fda")
     src = (fda / "ostler_fda" / "pwg_ingest.py").read_text(encoding="utf-8")
-    needle = "    if [p for p in (phones or []) if p]:\n        return None\n"
-    assert src.count(needle) == 1, "mutant anchor not found in the shipped writer"
-    (fda / "ostler_fda" / "pwg_ingest.py").write_text(src.replace(needle, "    if False:\n        return None\n"),
-                                                     encoding="utf-8")
+    needle = "        people = _load_people_from_oxigraph()\n"
+    excluded = (
+        "        _svc_skipped = [p for p in people if service_sender_reason("
+        "p.get(\"display_name\") or \"\", p.get(\"phones\"), p.get(\"emails\")) is not None]\n"
+        "        people = [p for p in people if p not in _svc_skipped]\n"
+    )
+    assert src.count(needle) == 1, "projection anchor not found in the shipped writer"
+    src = src.replace(needle, needle + excluded)
+    phone_needle = "    if [p for p in (phones or []) if p]:\n        return None\n"
+    assert src.count(phone_needle) == 1, "phone-exemption anchor not found"
+    (fda / "ostler_fda" / "pwg_ingest.py").write_text(
+        src.replace(phone_needle, "    if False:\n        return None\n"), encoding="utf-8")
     assert run_seed(home, stores)[0] == "seeded"
     assert run_writer(home, stores).get("status") in ("ok", "partial_landing", "no_data")
     assert uri_of(stores, LOOKALIKE) not in embedded_uris(stores), \
@@ -789,4 +798,5 @@ def test_mutant_b_widened_exclusion_swallows_the_lookalike_and_is_red(stores, ho
     assert v.startswith("FAIL"), text
     assert "EXCLUDED SHARE JUMPED" in text, text
     assert "LOOK-ALIKE CONTROL (phone): 1 of 1" in text, text
-    assert re.search(r"service_mailbox\s*: 1\b", text), text
+    # Both role-mailbox records are excluded when the filter is reintroduced.
+    assert re.search(r"service_mailbox\s*: 2\b", text), text

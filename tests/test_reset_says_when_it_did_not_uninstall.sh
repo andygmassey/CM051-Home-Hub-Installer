@@ -43,7 +43,7 @@ chk "CONTROL: the uninstaller search loop is present" 0
 # the harness.
 awk '/^        _ran_uninstaller=""$/,/^        fi$/' "$SRC" > "${WORK}/blk"
 n="$(wc -l < "${WORK}/blk" | tr -d ' ')"
-if [ "$n" -lt 10 ] || [ "$n" -gt 80 ]; then
+if [ "$n" -lt 10 ] || [ "$n" -gt 120 ]; then
     printf 'CANNOT-RUN: extracted %s lines for the reset block; the anchors moved.\n' "$n" >&2; exit 2
 fi
 chk "the guarded block extracts to a sane size ($n lines)" 0
@@ -69,10 +69,12 @@ grep -q 'still removed below, by colima delete --data' <<< "$out_none" && ! grep
 chk "no uninstaller found -> it says the stores are still removed by colima delete --data, never carried over" "$r"
 
 # BEHAVIOUR: an uninstaller present -> it runs, and the warning does NOT fire.
-rm -rf "${WORK}/h"; mkdir -p "${WORK}/h/.ostler"
+rm -rf "${WORK}/h"; mkdir -p "${WORK}/h/.ostler" "${WORK}/bin"
 printf '#!/bin/bash\necho FAKE_UNINSTALLER_RAN\n' > "${WORK}/h/.ostler/uninstall.sh"
-chmod +x "${WORK}/h/.ostler/uninstall.sh"
-out_some="$(HOME="${WORK}/h" bash "${WORK}/blk" 2>&1)"
+printf '#!/bin/bash\n[ "${1:-}" = -n ] && shift\nexec "$@"\n' > "${WORK}/bin/sudo"
+printf '#!/bin/bash\n[ "${1:-}" = -g ] && printf " AC Power:\\n sleep 0\\n displaysleep 0\\n"\nexit 0\n' > "${WORK}/bin/pmset"
+chmod +x "${WORK}/h/.ostler/uninstall.sh" "${WORK}/bin/sudo" "${WORK}/bin/pmset"
+out_some="$(HOME="${WORK}/h" PATH="${WORK}/bin:$PATH" bash "${WORK}/blk" 2>&1)"
 grep -q 'FAKE_UNINSTALLER_RAN' <<< "$out_some" && r=0 || r=1
 chk "an uninstaller present -> it is executed" "$r"
 grep -q 'did NOT uninstall' <<< "$out_some" && r=1 || r=0

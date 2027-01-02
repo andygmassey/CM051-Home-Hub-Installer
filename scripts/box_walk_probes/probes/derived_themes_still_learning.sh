@@ -2,8 +2,9 @@
 # scripts/box_walk_probes/probes/derived_themes_still_learning.sh
 # ============================================================================
 # READ-ONLY. GET /api/v1/preferences/derived must answer 200 with JSON and no
-# error field, and EITHER serve items (PASS: the surface is live) OR, with no
-# levelled records, answer items [] with a "Still learning" state (PASS).
+# error field. Enabled boxes serve items or an honest "Still learning" state.
+# Disabled boxes return items [] with an explicit disabled reason and no
+# still-learning claim. Mixed or half-present states FAIL.
 #
 # THE ROUTE IS ON :8090, NOT :8089 (CB135-PROBE-THEMES-WRONG-PORT). The route is
 # owned by the assistant service (ical-server, ical-server.py handler, the
@@ -27,7 +28,7 @@ set -u
 . "$(dirname "$0")/../lib/walk134_common.sh"
 
 PROBE_NAME="derived_themes_still_learning"
-PROBE_QUESTION="does GET /api/v1/preferences/derived answer 200 JSON with no error, serving items or a Still learning state?"
+PROBE_QUESTION="does the derived route serve items or Still learning when enabled, and an explicit empty disabled response with no still-learning claim when disabled?"
 PROBE_UNIT="derived responses"
 
 # The assistant service's port. Overridable for the self-test's fake servers only.

@@ -89,6 +89,15 @@ case "$n_fail" in
         ;;
 esac
 
+# The guard's own two-arm self-test (KArchie 2026-12-06T11:21Z): the
+# recorded-patch arm protects, the native-at-pin digest arm protects, and
+# TOTAL ABSENCE stays RED. Run it here so CI exercises the negative control.
+if GOV_GUARD_SELFTEST=1 bash "$GUARD" >/dev/null 2>&1; then
+    ok "guard self-test: both protection arms hold and total absence is RED"
+else
+    bad "guard self-test failed; the two-arm daemon_cron check is not proven" ""
+fi
+
 # ---------------------------------------------------------------------------
 # CONTROLS. Without these the classifier above could accept anything.
 # ---------------------------------------------------------------------------

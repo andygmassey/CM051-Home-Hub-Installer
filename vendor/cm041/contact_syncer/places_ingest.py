@@ -381,7 +381,7 @@ def upsert_places(
     from qdrant_client import QdrantClient
     from qdrant_client.models import PointStruct
 
-    qdrant = QdrantClient(url=qdrant_url)
+    qdrant = QdrantClient(url=qdrant_url, timeout=60.0)
 
     # Determine the right vector size: prefer the existing collection's, else
     # what the first successful embedding yields, else the 768 default.
@@ -415,12 +415,24 @@ def upsert_places(
     if not points:
         return counts
 
-    try:
-        qdrant.upsert(collection_name=PLACE_COLLECTION, points=points)
-        counts["written"] = len(points)
-    except Exception as exc:
-        logger.error("Qdrant upsert failed: %s", exc)
-        counts["errors"] = len(points)
+    batch_size = 64
+    for start in range(0, len(points), batch_size):
+        batch = points[start:start + batch_size]
+        try:
+            qdrant.upsert(
+                collection_name=PLACE_COLLECTION,
+                points=batch,
+                wait=True,
+            )
+            counts["written"] += len(batch)
+        except Exception as exc:
+            logger.error(
+                "Qdrant upsert failed for Places batch %d-%d: %s",
+                start + 1,
+                start + len(batch),
+                exc,
+            )
+            counts["errors"] += len(batch)
 
     return counts
 

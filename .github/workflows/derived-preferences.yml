@@ -58,6 +58,7 @@ on:
       - 'tests/test_cold_staged_trees_and_agents_have_an_upgrade_path.py'
       - 'scripts/upgrade_parity.tsv'
       - 'tests/test_derived_prefs_probe_is_run_by_the_walk.sh'
+      - 'tests/test_derived_preferences_disabled_walk.py'
       - 'scripts/box_walk_probes/**'
       - 'scripts/walk_promote_scope.tsv'
       - 'tests/test_derive_engine_writes_a_derived_preference.py'
@@ -378,6 +379,9 @@ jobs:
       - name: The runner collects and invokes the derived-preferences probe (fake Hub)
         if: always()
         run: bash tests/test_derived_prefs_probe_is_run_by_the_walk.sh
+      - name: The walk proves honest disabled preferences and rejects half-present states
+        if: always()
+        run: python3 tests/test_derived_preferences_disabled_walk.py
       - name: The vendored sensitive gate classifies genetic and biometric data (row 2471b)
         if: always()
         run: |

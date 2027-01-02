@@ -99,3 +99,69 @@ def test_main_prints_error_status_and_exits_nonzero(path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert rc == 1
     assert "status=ok" not in out and "status=error_write_failed" in out, out
+
+
+class _BatchRecordingQdrant(_OkQdrant):
+    calls = []
+    clients = []
+    fail_call = None
+
+    def __init__(self, url=None, timeout=None, **kw):
+        self.timeout = timeout
+        self.__class__.clients.append(self)
+
+    def get_collection(self, name):
+        import types
+        vectors = types.SimpleNamespace(size=1)
+        params = types.SimpleNamespace(vectors=vectors)
+        return types.SimpleNamespace(config=types.SimpleNamespace(params=params))
+
+    def upsert(self, **kw):
+        self.__class__.calls.append(kw)
+        if self.__class__.fail_call == len(self.__class__.calls):
+            raise TimeoutError("synthetic timeout")
+
+
+def _synthetic_payloads(count):
+    return [
+        {
+            "subject": "Jane Doe %d" % index,
+            "strength": 1,
+            "extra": {
+                "normalised_key": "synthetic-place-%d" % index,
+                "total_visits": 1,
+            },
+        }
+        for index in range(count)
+    ]
+
+
+@pytest.mark.parametrize("path", COPIES, ids=["contact_syncer", "vendor_cm041"])
+def test_places_upsert_uses_bounded_synchronous_batches(path, monkeypatch):
+    mod = _load(path)
+    _BatchRecordingQdrant.calls = []
+    _BatchRecordingQdrant.clients = []
+    _BatchRecordingQdrant.fail_call = None
+    monkeypatch.setattr(sys.modules["qdrant_client"], "QdrantClient", _BatchRecordingQdrant)
+
+    result = mod.upsert_places(_synthetic_payloads(925), qdrant_url="http://qdrant.test")
+
+    assert result == {"places": 925, "written": 925, "errors": 0}
+    assert [len(call["points"]) for call in _BatchRecordingQdrant.calls] == [64] * 14 + [29]
+    assert all(call["wait"] is True for call in _BatchRecordingQdrant.calls)
+    assert len(_BatchRecordingQdrant.clients) == 1
+    assert _BatchRecordingQdrant.clients[0].timeout == 60.0
+
+
+@pytest.mark.parametrize("path", COPIES, ids=["contact_syncer", "vendor_cm041"])
+def test_one_failed_places_batch_preserves_other_write_counts(path, monkeypatch):
+    mod = _load(path)
+    _BatchRecordingQdrant.calls = []
+    _BatchRecordingQdrant.clients = []
+    _BatchRecordingQdrant.fail_call = 2
+    monkeypatch.setattr(sys.modules["qdrant_client"], "QdrantClient", _BatchRecordingQdrant)
+
+    result = mod.upsert_places(_synthetic_payloads(925), qdrant_url="http://qdrant.test")
+
+    assert result == {"places": 925, "written": 861, "errors": 64}
+    assert len(_BatchRecordingQdrant.calls) == 15
