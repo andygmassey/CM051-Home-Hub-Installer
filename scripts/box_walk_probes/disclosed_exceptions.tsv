@@ -2,11 +2,16 @@
 # A registered row is not skipped: zero, too many, a different category, or any
 # additional failure is red. Exactly the registered count with every other
 # assertion passing is green with the defect disclosed.
-# Every entry expires at the v1.0.137 tag; all three repairs are committed for
-# v1.0.138 and are hard blockers for its first candidate, before any other 138
-# work. The register does not roll over. A fourth registration stops the
-# instrument and requires a new written ship-at-all argument from the owner.
+# Every active entry expires at the v1.0.137 tag; both remaining repairs are
+# committed for v1.0.138 and are hard blockers for its first candidate, before
+# any other 138 work. The register does not roll over. A fourth registration
+# stops the instrument and requires a new written ship-at-all argument from the
+# owner.
+# REPAIRED-BY-REBUILD: people-email-shadow-v1-0-137. Owner
+# characterisation ruling measured zero on the unchanged candidate in both the
+# targeted read and current cold state. The original email-named duplicate
+# remains absent while its human-named counterpart
+# remains present. Evidence: V137_EMAIL_COMPANION_CHARACTERISATION.json.
 exception_id	assertion	category	expected_count	evidence	expires_at_tag	disclosure
 people-notification-phrasing-v1-0-137	people: no service, organisation or subject-line sender is listed as a person	notification phrasing	1	HR015 SHIPPING_LEDGER release_ruling 2026-12-18	v1.0.137	One automated notification-style sender can appear in People; repair committed for v1.0.138.
-people-email-shadow-v1-0-137	people: no row is named by an email address when a human-named row shares that address	email shadow	1	HR015 #1672 and AM exact-one approval 2026-12-29	v1.0.137	One email-named row can shadow a human-named row with the same address; repair committed for v1.0.138.
-wiki-digest-iso-date-v1-0-137	customer text: no ISO dates on any Hub screen or wiki page	wiki page digest/: ISO date	1	AM written ship-at-all ruling 2026-12-30	v1.0.137	Cosmetic-only one ISO date on the wiki Digest page; no functional, privacy or data impact; repair committed for v1.0.138; all three exceptions are hard blockers for its first candidate.
+wiki-digest-iso-date-v1-0-137	customer text: no ISO dates on any Hub screen or wiki page	wiki page digest/: ISO date	1	AM written ship-at-all ruling 2026-12-30	v1.0.137	Cosmetic-only one ISO date on the wiki Digest page; no functional, privacy or data impact; repair committed for v1.0.138; both remaining exceptions are hard blockers for its first candidate.

@@ -60,8 +60,8 @@ def load_disclosed_exceptions(path=DISCLOSED_EXCEPTIONS):
                     "expected_count": count, "evidence": evidence, "expires_at_tag": expires_at_tag,
                     "disclosure": disclosure})
     assert len({r["exception_id"] for r in out}) == len(out)
-    # Three were admitted with the owner's written ship-at-all argument. A
-    # fourth stops the instrument and requires a new written argument.
+    # At most three active entries are allowed. Exceeding that cap stops the
+    # instrument and requires a new written owner argument.
     assert len(out) <= MAX_DISCLOSED_EXCEPTIONS
     return out
 
@@ -2090,7 +2090,6 @@ def _good():
         "people_api": [{"name": "Jane Doe", "email": "jane.doe@example.com"},
                        {"name": "John Doe", "email": "john.doe@example.com"},
                        {"name": "riley@example.org", "email": "riley@example.org"},
-                       {"name": "jane.doe@example.com", "email": "jane.doe@example.com"},
                        {"name": "example account alerts", "email": ""}],
         "self_digests": [_digest(_norm_handle("owner@example.net")), _digest(_norm_name("John Smith"))],
     }
@@ -2289,7 +2288,7 @@ def self_test():
     if bad:
         print("SELF-TEST BROKEN: the good fixture fails: " + "; ".join("{} ({})".format(n, d) for n, d in bad))
         return EX_FAIL
-    print("  ok    good fixture: {} assertions, all non-deferred pass and all three registered defects are observed".format(len(base)))
+    print("  ok    good fixture: {} assertions, all non-deferred pass and both registered defects are observed".format(len(base)))
     missed = []
     import contextlib
     import io
@@ -2297,18 +2296,15 @@ def self_test():
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         base_rc = report(base)
-    if base_rc != EX_PASS or "3 disclosed deferred" not in buf.getvalue() or "DISCLOSED DEFERRED DEFECTS" not in buf.getvalue():
-        missed.append("three exactly registered defects are not green and disclosed")
+    if base_rc != EX_PASS or "2 disclosed deferred" not in buf.getvalue() or "DISCLOSED DEFERRED DEFECTS" not in buf.getvalue():
+        missed.append("two exactly registered defects are not green and disclosed")
     else:
-        print("  ok    exactly three registered defects are green with visible disclosure")
+        print("  ok    exactly two registered defects are green with visible disclosure")
     for assertion, cases in (
             (DECLARED[24], (
                 ("zero notification occurrences", lambda f: f.__setitem__("people_api", [r for r in f["people_api"] if r["name"] != "example account alerts"])),
                 ("two notification occurrences", lambda f: f["people_api"].append({"name": "second example alerts", "email": ""})),
                 ("an extra notification category", lambda f: f["people_api"].append({"name": "support@example.org", "email": ""})))),
-            (DECLARED[23], (
-                ("zero email-shadow occurrences", lambda f: f.__setitem__("people_api", [r for r in f["people_api"] if r["name"] != "jane.doe@example.com"])),
-                ("two email-shadow occurrences", lambda f: f["people_api"].append({"name": "john.doe@example.com", "email": "john.doe@example.com"})))),
             (DECLARED[0], (
                 ("zero Digest ISO dates", lambda f: f["wiki"]["crawl"].pop("digest/")),
                 ("two Digest ISO dates", lambda f: f["wiki"]["crawl"]["digest/"].__setitem__("text", f["wiki"]["crawl"]["digest/"]["text"] + "Again 2026-12-30\n")),
@@ -2331,13 +2327,16 @@ def self_test():
         print("  ok    registered defects never hide an unrelated failure")
     with open(DISCLOSED_EXCEPTIONS, encoding="utf-8") as fh:
         register_text = fh.read()
-    fourth_row = register_text.splitlines()[-1].replace(
-        "wiki-digest-iso-date-v1-0-137", "fourth-registration-v1-0-137", 1)
+    active_count = len(load_disclosed_exceptions())
+    overflow_rows = ""
+    for n in range(MAX_DISCLOSED_EXCEPTIONS - active_count + 1):
+        overflow_rows += register_text.splitlines()[-1].replace(
+            "wiki-digest-iso-date-v1-0-137", "overflow-registration-%d-v1-0-137" % n, 1) + "\n"
     with tempfile.TemporaryDirectory() as tmp:
         bad_register = os.path.join(tmp, "disclosed_exceptions.tsv")
         for label, text in (
                 ("an expiry beyond this release tag", register_text.replace("\tv1.0.137\t", "\tv1.0.138\t", 1)),
-                ("a fourth registration", register_text + fourth_row + "\n")):
+                ("more than three active registrations", register_text + overflow_rows)):
             with open(bad_register, "w", encoding="utf-8") as fh:
                 fh.write(text)
             try:
